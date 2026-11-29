@@ -58,12 +58,12 @@ def calc_rf_bandwidth(
 
     # Resample the pulse to a reasonable time array
     nn = round(1 / dw / dt)
-    tt = np.arange(-math.floor(nn / 2), math.ceil(nn / 2) - 1) * dt
+    tt = np.arange(-math.floor(nn / 2), math.ceil(nn / 2)) * dt
 
-    rf_signal = rf.signal * np.exp(1j * rf.phase_offset + 2 * math.pi * full_freq_offset * rf.t)
-    rfs = np.interp(xp=rf.t - time_center, fp=rf_signal, x=tt)
+    rf_signal = rf.signal * np.exp(1j * (rf.phase_offset + 2 * math.pi * full_freq_offset * rf.t))
+    rfs = np.interp(xp=rf.t - time_center, fp=rf_signal, x=tt, left=0, right=0)
     spectrum = np.fft.fftshift(np.fft.fft(np.fft.fftshift(rfs)))
-    w = np.arange(-math.floor(nn / 2), math.ceil(nn / 2) - 1) * dw
+    w = np.arange(-math.floor(nn / 2), math.ceil(nn / 2)) * dw
 
     w1 = __find_flank(w, spectrum, cutoff)
     w2 = __find_flank(w[::-1], spectrum[::-1], cutoff)
