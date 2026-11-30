@@ -242,7 +242,11 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
             elif section[:18] == 'extension RF_SHIMS':
                 extension_id = int(section[18:])
                 self.set_extension_string_ID('RF_SHIMS', extension_id)
-                self.rf_shim_library = __read_and_parse_events(input_file, preproc=__preproc_rf_shim_data)
+                try:
+                    self.rf_shim_library = __read_and_parse_events(input_file, preproc=__preproc_rf_shim_data)
+                except ValueError:
+                    input_file.close()
+                    raise
             else:
                 raise ValueError(f'Unknown section code: {section}')
 
@@ -864,7 +868,7 @@ def __fromstring(line, format_spec: list) -> list:
 def __preproc_rf_shim_data(data):
     if len(data) != 2 * int(data[0]) + 1:
         raise ValueError('Error reading RF shim extension data')
-    return tuple(data[1:])
+    return tuple(float(d) for d in data[1:])
 
 
 def __str2num(value):

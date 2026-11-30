@@ -83,3 +83,31 @@ def test_write_v141_raises_before_writing(create_test_data, tmp_path):
         seq.write(filename, v141_compat=True)
 
     assert not filename.exists()
+
+
+def test_read_shim_data_as_float(create_test_data, tmp_path):
+    seq, _ = create_test_data
+    filename = tmp_path / 'test_sequence.seq'
+    seq.write(filename)
+
+    seq_loaded = pp.Sequence(system=seq.system)
+    seq_loaded.read(filename)
+
+    # Magnitudes of 1 and phases of 0 are written as '1' and '0' but must be read back as floats
+    for data in seq_loaded.rf_shim_library.data.values():
+        assert all(type(d) is float for d in data)
+
+
+def test_read_invalid_shim_data_raises(create_test_data, tmp_path):
+    seq, _ = create_test_data
+    filename = tmp_path / 'test_sequence.seq'
+    seq.write(filename)
+
+    # Corrupt the channel count of the first RF shim entry
+    lines = filename.read_text().splitlines(keepends=True)
+    idx = next(i for i, line in enumerate(lines) if line.startswith('extension RF_SHIMS')) + 1
+    lines[idx] = lines[idx].replace(' 8 ', ' 7 ', 1)
+    filename.write_text(''.join(lines))
+
+    with pytest.raises(ValueError, match='Error reading RF shim extension data'):
+        pp.Sequence().read(filename)
