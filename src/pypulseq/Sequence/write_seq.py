@@ -317,7 +317,14 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
     ------
     RuntimeError
         If an unsupported definition is encountered.
+        If the sequence uses the RF shim extension, which is not supported by the file format v1.4.1.
     """
+    if len(self.rf_shim_library.data) != 0:
+        raise RuntimeError(
+            'The sequence uses the "RF shimming" extension, which is not supported by the file format v1.4.1. '
+            'Write the sequence in the current file format instead (v141_compat=False).'
+        )
+
     # `>.0f` for decimals.
     # `>g` to truncate insignificant zeros.
     file_name = Path(file_name)
@@ -511,11 +518,6 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
         if len(self.soft_delay_library.data) != 0:
             warn(
                 'WARNING! The sequence in memory uses "soft delay" extension, which is incompatible with the file format v1.4.1. The produced Pulseq file is only partially valid and may fail to load or operate in some cases.'
-            )
-
-        if len(self.rf_shim_library.data) != 0:
-            raise RuntimeError(
-                'WARNING! The sequence in memory uses the "RF shimming" extension, which is incompatible with the file format v1.4.1. The produced Pulseq file is likely to be invalid and would probably fail to operate'
             )
 
         if len(self.shape_library.data) != 0:

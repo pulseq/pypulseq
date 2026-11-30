@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pypulseq as pp
 import pytest
@@ -70,4 +72,14 @@ def test_shim_without_rf_warns():
     with pytest.warns(UserWarning, match='contains no RF event') as record:
         seq.add_block(pp.make_delay(1e-3), pp.make_rf_shim([1, 1j]))
 
-    assert record[0].filename == __file__
+    assert Path(record[0].filename).samefile(__file__)
+
+
+def test_write_v141_raises_before_writing(create_test_data, tmp_path):
+    seq, _ = create_test_data
+    filename = tmp_path / 'test_sequence.seq'
+
+    with pytest.raises(RuntimeError, match=r'not supported by the file format v1\.4\.1'):
+        seq.write(filename, v141_compat=True)
+
+    assert not filename.exists()
