@@ -45,6 +45,12 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
         If multiple soft_delay extensions are used in a block.
         If a soft delay extension is used in a block of zero duration.
         If a soft delay extension is used in a block containing conventional events.
+        If multiple RF shim extensions are used in a block.
+
+    Warns
+    -----
+    UserWarning
+        If an RF shim extension is used in a block without an RF event.
     """
     events = block_to_events(*args)
     new_block = np.zeros(7, dtype=np.int32)
@@ -221,6 +227,18 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
                 if new_block[1:5].any():
                     raise RuntimeError(
                         'Soft delay extension can only be used in empty blocks (blocks containing no conventional events such as RF, adc or gradients).'
+                    )
+
+        # Sanity checks for the RF shims
+        if 'RF_SHIMS' in self.extension_string_idx:
+            n_rf_shims = sum([1 for e in extensions if e['type'] == self.get_extension_type_ID('RF_SHIMS')])
+            if n_rf_shims:
+                if n_rf_shims > 1:
+                    raise RuntimeError('Only one RF shim extension is allowed per block.')
+                if not new_block[1]:
+                    warnings.warn(
+                        f'RF shim extension in block {block_index} has no effect, as the block contains no RF event.',
+                        stacklevel=3,
                     )
         # Now we add the ID
         new_block[6] = extension_id

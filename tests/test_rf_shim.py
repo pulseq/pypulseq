@@ -54,3 +54,20 @@ def test_get_block_without_shim():
     seq.add_block(pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3))
 
     assert seq.get_block(1).rf_shim is None
+
+
+def test_multiple_shims_per_block_raise():
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3)
+
+    with pytest.raises(RuntimeError, match='Only one RF shim extension is allowed per block'):
+        seq.add_block(rf, pp.make_rf_shim([1, 1j]), pp.make_rf_shim([1, -1j]))
+
+
+def test_shim_without_rf_warns():
+    seq = pp.Sequence()
+
+    with pytest.warns(UserWarning, match='contains no RF event') as record:
+        seq.add_block(pp.make_delay(1e-3), pp.make_rf_shim([1, 1j]))
+
+    assert record[0].filename == __file__
