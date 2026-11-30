@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pypulseq as pp
 import pytest
+from pypulseq.Sequence.block import get_block
 
 
 # Basic sequence with rf shim
@@ -136,3 +137,53 @@ def test_make_rf_shim_returns_1d_complex(shim_input):
 def test_make_rf_shim_invalid_input_raises(shim_input):
     with pytest.raises(ValueError, match='shim_vec'):
         pp.make_rf_shim(shim_input)
+
+
+def test_identical_shims_share_library_entry():
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3)
+
+    seq.add_block(rf, pp.make_rf_shim([1, 1j]))
+    seq.add_block(rf, pp.make_rf_shim([1, 1j]))
+    seq.add_block(rf, pp.make_rf_shim([1, -1j]))
+
+    assert len(seq.rf_shim_library.data) == 2
+
+
+def test_get_block_add_ids():
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3)
+
+    seq.add_block(rf, pp.make_rf_shim([1, 1j]))
+    seq.add_block(rf, pp.make_rf_shim([1, -1j]))
+    seq.add_block(rf, pp.make_rf_shim([1, 1j]))
+
+    ids = [get_block(seq, i, add_IDs=True).rf_shim.id for i in seq.block_events]
+    assert ids == [1, 2, 1]
+
+    # An event with ID is reused as-is when added to a block
+    shim_with_id = get_block(seq, 2, add_IDs=True).rf_shim
+    seq.add_block(rf, shim_with_id)
+    assert len(seq.rf_shim_library.data) == 2
+    assert get_block(seq, 4, add_IDs=True).rf_shim.id == 2
+
+
+def test_write_shim_section(tmp_path):
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3)
+    seq.add_block(rf, pp.make_rf_shim([1, 0.5 * np.exp(1j * np.pi / 3)]))
+    seq.add_block(rf, pp.make_rf_shim([1, 1j]))
+
+    filename = tmp_path / 'test_sequence.seq'
+    seq.write(filename)
+    text = filename.read_text()
+
+    expected = (
+        '# Extension specification for RF shimming:\n'
+        '# id num_chan magn_c1 phase_c1 magn_c2 phase_c2 ...\n'
+        'extension RF_SHIMS 1\n'
+        '1 2 1 0 0.5 1.0472\n'
+        '2 2 1 0 1 1.5708\n'
+        '\n'
+    )
+    assert expected in text
