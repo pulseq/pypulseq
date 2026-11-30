@@ -308,7 +308,7 @@ def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:
         return self.block_cache[block_index]
 
     block = SimpleNamespace()
-    attrs = ['block_duration', 'rf', 'gx', 'gy', 'gz', 'adc', 'label', 'soft_delay']
+    attrs = ['block_duration', 'rf', 'gx', 'gy', 'gz', 'adc', 'label', 'soft_delay', 'rf_shim']
     values = [None] * len(attrs)
     for att, val in zip(attrs, values, strict=True):
         setattr(block, att, val)

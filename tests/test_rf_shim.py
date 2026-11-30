@@ -39,7 +39,7 @@ def test_roundtrip_shim(create_test_data, tmp_path):
     loaded_shims = []
     for block_counter in seq_loaded.block_events:
         block = seq_loaded.get_block(block_counter)
-        if hasattr(block, 'rf_shim'):
+        if block.rf_shim is not None:
             loaded_shims.append(block.rf_shim.shim_vector)
 
     # There should be one shim in this test
@@ -47,3 +47,10 @@ def test_roundtrip_shim(create_test_data, tmp_path):
 
     # Compare loaded shim with original shim (magnitudes and phases are written with 6 significant digits)
     np.testing.assert_allclose(loaded_shims[0], expected, atol=1e-5)
+
+
+def test_get_block_without_shim():
+    seq = pp.Sequence()
+    seq.add_block(pp.make_block_pulse(flip_angle=0.5 * np.pi, duration=1e-3))
+
+    assert seq.get_block(1).rf_shim is None
