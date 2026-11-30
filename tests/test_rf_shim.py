@@ -111,3 +111,28 @@ def test_read_invalid_shim_data_raises(create_test_data, tmp_path):
 
     with pytest.raises(ValueError, match='Error reading RF shim extension data'):
         pp.Sequence().read(filename)
+
+
+@pytest.mark.parametrize(
+    'shim_input',
+    [
+        [1, 1j, -1],
+        (1, 1j, -1),
+        np.array([1, 1j, -1]),
+        np.array([[1, 1j, -1]]),
+        np.array([[1], [1j], [-1]]),
+    ],
+)
+def test_make_rf_shim_returns_1d_complex(shim_input):
+    rf_shim = pp.make_rf_shim(shim_input)
+
+    assert rf_shim.type == 'rf_shim'
+    assert rf_shim.shim_vector.shape == (3,)
+    assert rf_shim.shim_vector.dtype == complex
+    np.testing.assert_array_equal(rf_shim.shim_vector, [1, 1j, -1])
+
+
+@pytest.mark.parametrize('shim_input', [[], np.ones((2, 2))])
+def test_make_rf_shim_invalid_input_raises(shim_input):
+    with pytest.raises(ValueError, match='shim_vec'):
+        pp.make_rf_shim(shim_input)
