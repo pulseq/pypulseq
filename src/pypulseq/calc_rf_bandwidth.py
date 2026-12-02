@@ -15,7 +15,7 @@ def calc_rf_bandwidth(
     return_spectrum: bool = False,
     dw: float = 10,
     dt: float | None = None,
-) -> float | tuple[float, np.ndarray] | tuple[float, np.ndarray, float]:
+) -> float | tuple[float, np.ndarray] | tuple[float, np.ndarray, np.ndarray]:
     """
     Calculate the spectrum of the RF pulse. Returns the bandwidth of the pulse (calculated by a simple FFT, e.g.
     presuming a low-angle approximation) and optionally the spectrum and the frequency axis. The default for the
@@ -83,6 +83,6 @@ def calc_rf_bandwidth(
 def __find_flank(x, f, c):
     m = np.max(np.abs(f))
     f = np.abs(f) / m
-    i = np.argwhere(f > c)[0]
+    i = np.argwhere(f > c)[0, 0]
 
-    return x[i]
+    return float(x[i])
