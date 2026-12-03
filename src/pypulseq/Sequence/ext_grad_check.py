@@ -102,8 +102,10 @@ def _update_neighbor_grad_cache(self: Sequence, block_index: int) -> bool:
         True if a block follows `block_index` (only possible when an existing block is overwritten), i.e. if the
         connection to the next block has to be checked.
     """
-    block_ids = list(self.block_events)
     is_existing_block = block_index in self.block_events
+    # The ordered list of block IDs is only needed to find the neighbors of an existing block.
+    # For appended blocks, the previous block is simply the last one in `block_events`.
+    block_ids = list(self.block_events) if is_existing_block else []
 
     # Previous block: only relevant if the sequence is not empty
     if self.next_free_block_ID > 1 and self.grad_check_data_prev.valid_for_block_num != block_index - 1:
@@ -111,7 +113,8 @@ def _update_neighbor_grad_cache(self: Sequence, block_index: int) -> bool:
             idx = block_ids.index(block_index)
             prev_block_index = block_ids[idx - 1] if idx > 0 else None
         else:
-            prev_block_index = block_ids[-1]  # New block is appended (also with non-contiguous numbering)
+            # New block is appended (also with non-contiguous numbering)
+            prev_block_index = next(reversed(self.block_events))
         self.grad_check_data_prev.last_grad_vals = _boundary_grad_vals(self, prev_block_index, last=True)
 
     # Next block: only exists if an existing block is overwritten
