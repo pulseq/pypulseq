@@ -80,9 +80,13 @@ def calc_rf_bandwidth(
     return bw
 
 
-def __find_flank(x, f, c):
+def __find_flank(x: np.ndarray, f: np.ndarray, c: float) -> float:
     m = np.max(np.abs(f))
-    f = np.abs(f) / m
-    i = np.argwhere(f > c)[0, 0]
+    f = np.abs(f) / m - c
+    i = np.argwhere(f > 0)[0, 0]
+    if i > 0:
+        f0 = f[i - 1]
+        f1 = f[i]
+        return float((f1 * x[i - 1] - f0 * x[i]) / (f1 - f0))
 
-    return float(x[i])
+    return float(x[0])
