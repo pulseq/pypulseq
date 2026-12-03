@@ -50,6 +50,7 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
     self.label_inc_library = EventLibrary()
     self.label_set_library = EventLibrary()
     self.rf_library = EventLibrary()
+    self.rotation_library = EventLibrary()
     self.shape_library = EventLibrary()
     self.trigger_library = EventLibrary()
     self.rf_shim_library = EventLibrary()
@@ -247,6 +248,17 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
                 except ValueError:
                     input_file.close()
                     raise
+            elif section[:19] == 'extension ROTATIONS':
+                extension_id = int(section[19:])
+                self.set_extension_string_ID('ROTATIONS', extension_id)
+                self.rotation_library = __read_events(input_file, (1, 1, 1, 1), event_library=self.rotation_library)
+                # Normalize the rotation quaternions
+                for k in self.rotation_library.data:
+                    q = np.asarray(self.rotation_library.data[k], dtype=float)
+                    norm = np.linalg.norm(q)
+                    if norm == 0:
+                        raise ValueError('Invalid rotation quaternion in the ROTATIONS extension data')
+                    self.rotation_library.update(k, None, tuple(q / norm))
             else:
                 raise ValueError(f'Unknown section code: {section}')
 
