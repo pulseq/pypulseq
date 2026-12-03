@@ -250,6 +250,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             for k in self.rf_shim_library.data:
                 data = self.rf_shim_library.data[k]
                 s = f'{k:.0f} {len(data) // 2:.0f}' + ''.join(f' {d:g}' for d in data) + '\n'
+                output_file.write(s)
+            output_file.write('\n')
 
         if len(self.rotation_library.data) != 0:
             output_file.write('# Extension specification for rotation events:\n')
