@@ -48,11 +48,13 @@ from pypulseq.make_arbitrary_rf import make_arbitrary_rf
 from pypulseq.make_block_pulse import make_block_pulse
 from pypulseq.make_delay import make_delay
 from pypulseq.make_soft_delay import make_soft_delay
+from pypulseq.make_rf_shim import make_rf_shim
 from pypulseq.make_digital_output_pulse import make_digital_output_pulse
 from pypulseq.make_extended_trapezoid import make_extended_trapezoid
 from pypulseq.make_extended_trapezoid_area import make_extended_trapezoid_area
 from pypulseq.make_gauss_pulse import make_gauss_pulse
 from pypulseq.make_label import make_label
+from pypulseq.make_rotation import make_rotation
 from pypulseq.make_sinc_pulse import make_sinc_pulse
 from pypulseq.make_trapezoid import make_trapezoid
 from pypulseq.sigpy_pulse_opts import SigpyPulseOpts
