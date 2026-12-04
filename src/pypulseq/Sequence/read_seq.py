@@ -1,7 +1,7 @@
 import re
 import warnings
+from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Callable, Dict, List, Tuple, Union
 
 import numpy as np
 
@@ -13,7 +13,7 @@ from pypulseq.event_lib import EventLibrary
 from pypulseq.supported_labels_rf_use import get_supported_labels
 
 
-def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplicates: bool = True) -> None:
+def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
     """
     Load sequence from file - read the given filename and load sequence data into sequence object.
 
@@ -40,7 +40,7 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
         If unexpected sections are encountered when loading a sequence file.
     """
     try:
-        input_file = open(path, 'r')
+        input_file = open(path)
     except FileNotFoundError as e:
         raise FileNotFoundError(e) from e
 
@@ -50,8 +50,10 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
     self.label_inc_library = EventLibrary()
     self.label_set_library = EventLibrary()
     self.rf_library = EventLibrary()
+    self.rotation_library = EventLibrary()
     self.shape_library = EventLibrary()
     self.trigger_library = EventLibrary()
+    self.rf_shim_library = EventLibrary()
 
     # Raster times
     self.grad_raster_time = self.system.grad_raster_time
@@ -238,6 +240,25 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
                 for d in self.soft_delay_library.data.values():
                     if d[3] not in self.soft_delay_hints:
                         self.soft_delay_hints[d[3]] = d[0]
+            elif section[:18] == 'extension RF_SHIMS':
+                extension_id = int(section[18:])
+                self.set_extension_string_ID('RF_SHIMS', extension_id)
+                try:
+                    self.rf_shim_library = __read_and_parse_events(input_file, preproc=__preproc_rf_shim_data)
+                except ValueError:
+                    input_file.close()
+                    raise
+            elif section[:19] == 'extension ROTATIONS':
+                extension_id = int(section[19:])
+                self.set_extension_string_ID('ROTATIONS', extension_id)
+                self.rotation_library = __read_events(input_file, (1, 1, 1, 1), event_library=self.rotation_library)
+                # Normalize the rotation quaternions
+                for k in self.rotation_library.data:
+                    q = np.asarray(self.rotation_library.data[k], dtype=float)
+                    norm = np.linalg.norm(q)
+                    if norm == 0:
+                        raise ValueError('Invalid rotation quaternion in the ROTATIONS extension data')
+                    self.rotation_library.update(k, None, tuple(q / norm))
             else:
                 raise ValueError(f'Unknown section code: {section}')
 
@@ -410,11 +431,11 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
                         grad_prev_last[j] = grad.last
 
                     # Recover amplitude from library data
-                    amplitude_ID = event_idx[j + 2]
-                    if j > 0 and any(processed_grad_ids[: j + 1] == amplitude_ID):
+                    amplitude_id = event_idx[j + 2]
+                    if j > 0 and any(processed_grad_ids[: j + 1] == amplitude_id):
                         continue  # avoid repeated updates if the same gradient is applied on different gradient axes
-                    processed_grad_ids[j] = amplitude_ID
-                    amplitude = self.grad_library.data[amplitude_ID][0]
+                    processed_grad_ids[j] = amplitude_id
+                    amplitude = self.grad_library.data[amplitude_id][0]
 
                     # Update the grad_library with the new grad.first and grad.last values
                     new_data = (
@@ -425,7 +446,7 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
                         grad.time_id,
                         grad.delay,
                     )
-                    self.grad_library.update_data(amplitude_ID, None, new_data, 'g')
+                    self.grad_library.update_data(amplitude_id, None, new_data, 'g')
 
                 else:
                     grad_prev_last[j] = 0.0
@@ -458,7 +479,7 @@ def read(self, path: str, detect_rf_use: Union[bool, None] = None, remove_duplic
         self.remove_duplicates(in_place=True)
 
 
-def __read_definitions(input_file) -> Dict[str, str]:
+def __read_definitions(input_file) -> dict[str, str]:
     """
     Read the [DEFINITIONS] section of a sequence fil and return a map of key/value entries.
 
@@ -489,7 +510,7 @@ def __read_definitions(input_file) -> Dict[str, str]:
     return definitions
 
 
-def __read_version(input_file) -> Tuple[int, int, int]:
+def __read_version(input_file) -> tuple[int, int, int]:
     """
      Read the [VERSION] section of a sequence file.
 
@@ -524,7 +545,7 @@ def __read_version(input_file) -> Tuple[int, int, int]:
 
 def __read_blocks(
     input_file, block_duration_raster: float, version_combined: int
-) -> Tuple[Dict[int, np.ndarray], List[float], List[int]]:
+) -> tuple[dict[int, np.ndarray], list[float], list[int]]:
     """
     Read the [BLOCKS] section of a sequence file and return the event table.
 
@@ -568,8 +589,8 @@ def __read_blocks(
 
 def __read_events(
     input_file,
-    scale: Union[Tuple, None] = None,
-    event_type: str = str(),
+    scale: tuple | None = None,
+    event_type: str = '',
     event_library: EventLibrary = None,
     append=None,
 ) -> EventLibrary:
@@ -638,17 +659,19 @@ def __read_events(
     return event_library
 
 
-def __read_and_parse_events(input_file, *args: Callable) -> EventLibrary:
+def __read_and_parse_events(input_file, *args: Callable, preproc: Callable | None = None) -> EventLibrary:
     """
     Read an event section of a sequence file and return a library of events.
 
-    Event data elements are converted using the provided parser(s). Default parser is `int()`.
+    Event data elements are converted using the provided parser(s). Default parser is `__str2num()`.
 
     Parameters
     ----------
     input_file : file
     args : Callable
         Event parsers.
+    preproc : Callable, optional
+        Event data pre-processor, applied to the parsed data of each event.
 
     Returns
     -------
@@ -665,9 +688,13 @@ def __read_and_parse_events(input_file, *args: Callable) -> EventLibrary:
         event_id = int(list_of_data_str[0])
         for i in range(1, len(list_of_data_str)):
             if i > len(args):
-                data.append(int(list_of_data_str[i]))
+                data.append(__str2num(list_of_data_str[i]))
             else:
                 data.append(args[i - 1](list_of_data_str[i]))
+
+        if preproc is not None:
+            data = preproc(data)
+
         event_library.insert(key_id=event_id, new_data=data)
         line = __strip_line(input_file)
 
@@ -777,7 +804,7 @@ def __strip_line(input_file) -> str:
     return line.strip() if line != '' else -1
 
 
-def __read_format(input_file, scale: Tuple) -> Tuple[List, Tuple, List]:
+def __read_format(input_file, scale: tuple) -> tuple[list, tuple, list]:
     """
     Generate a format specifier list based on the scale vector.
 
@@ -815,7 +842,7 @@ def __read_format(input_file, scale: Tuple) -> Tuple[List, Tuple, List]:
     return line, scale, format_spec
 
 
-def __fromstring(line, format_spec: List) -> List:
+def __fromstring(line, format_spec: list) -> list:
     """
     Parse a line of text using a dynamic format specification.
 
@@ -848,3 +875,16 @@ def __fromstring(line, format_spec: List) -> List:
             raise ValueError(f'Unsupported format: {fmt}')
 
     return data
+
+
+def __preproc_rf_shim_data(data):
+    if len(data) != 2 * int(data[0]) + 1:
+        raise ValueError('Error reading RF shim extension data')
+    return tuple(float(d) for d in data[1:])
+
+
+def __str2num(value):
+    try:
+        return int(value)
+    except ValueError:
+        return float(value)

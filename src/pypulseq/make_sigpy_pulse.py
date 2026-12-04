@@ -1,7 +1,6 @@
 import math
 from copy import copy
 from types import SimpleNamespace
-from typing import Tuple, Union
 from warnings import warn
 
 import numpy as np
@@ -32,16 +31,16 @@ def sigpy_n_seq(
     phase_offset: float = 0.0,
     return_gz: bool = True,
     slice_thickness: float = 0.0,
-    system: Union[Opts, None] = None,
+    system: Opts | None = None,
     time_bw_product: float = 4.0,
-    pulse_cfg: Union[SigpyPulseOpts, None] = None,
+    pulse_cfg: SigpyPulseOpts | None = None,
     use: str = 'undefined',
     plot: bool = True,
     freq_ppm: float = 0.0,
     phase_ppm: float = 0.0,
-) -> Union[SimpleNamespace, Tuple[SimpleNamespace, SimpleNamespace, SimpleNamespace]]:
+) -> SimpleNamespace | tuple[SimpleNamespace, SimpleNamespace, SimpleNamespace]:
     """
-    Creates a radio-frequency sinc pulse event using the sigpy rf pulse library and optionally accompanying slice select, slice select rephasing
+    Creates a radio-frequency pulse event using the sigpy rf pulse library and optionally accompanying slice select, slice select rephasing
     trapezoidal gradient events.
 
     Parameters
@@ -63,7 +62,7 @@ def sigpy_n_seq(
         Maximum slew rate (Hz/m/s) of accompanying slice select trapezoidal event.
     phase_offset : float, optional, default=0
         Phase offset in radians (rad).
-    return_gz : bool, default=False
+    return_gz : bool, default=True
         Boolean flag to indicate if slice-selective gradient has to be returned.
     slice_thickness : float, optional, default=0
         Slice thickness in meters (m) of accompanying slice select trapezoidal event.
@@ -116,6 +115,11 @@ def sigpy_n_seq(
     ------
     ValueError
         If invalid `use` parameter was passed.
+        If `pulse_cfg.pulse_type` is not 'slr' or 'sms'.
+        If `duration` is not positive or not finite.
+        If `delay` is negative or not finite.
+        If `center_pos` is not in the range [0, 1].
+        If `time_bw_product` is not positive.
         If `return_gz=True` and `slice_thickness` was not provided.
     """
     if system is None:
@@ -128,6 +132,21 @@ def sigpy_n_seq(
     if use != '' and use not in valid_pulse_uses:
         raise ValueError(f'Invalid use parameter. Must be one of {valid_pulse_uses}. Passed: {use}')
 
+    if pulse_cfg.pulse_type not in ('slr', 'sms'):
+        raise ValueError(f"Invalid pulse_type parameter. Must be one of 'slr' or 'sms'. Passed: {pulse_cfg.pulse_type}")
+
+    if not np.isfinite(duration) or duration <= 0:
+        raise ValueError('RF pulse duration must be positive.')
+
+    if not np.isfinite(delay) or delay < 0:
+        raise ValueError('Delay must be non-negative.')
+
+    if not np.isfinite(center_pos) or not 0 <= center_pos <= 1:
+        raise ValueError('center_pos must be in the range [0, 1].')
+
+    if not np.isfinite(time_bw_product) or time_bw_product <= 0:
+        raise ValueError('time_bw_product must be positive.')
+
     if pulse_cfg.pulse_type == 'slr':
         [signal, t, _] = make_slr(
             flip_angle=flip_angle,
@@ -137,7 +156,7 @@ def sigpy_n_seq(
             pulse_cfg=pulse_cfg,
             disp=plot,
         )
-    if pulse_cfg.pulse_type == 'sms':
+    elif pulse_cfg.pulse_type == 'sms':
         [signal, t, _] = make_sms(
             flip_angle=flip_angle,
             time_bw_product=time_bw_product,
@@ -170,7 +189,7 @@ def sigpy_n_seq(
         rfp.delay = rfp.dead_time
 
     if return_gz:
-        if slice_thickness == 0:
+        if not np.isfinite(slice_thickness) or slice_thickness <= 0:
             raise ValueError('Slice thickness must be provided')
 
         if max_grad > 0:
@@ -213,10 +232,36 @@ def make_slr(
     flip_angle: float,
     time_bw_product: float = 4.0,
     duration: float = 0.0,
-    system: Union[Opts, None] = None,
-    pulse_cfg: Union[SigpyPulseOpts, None] = None,
+    system: Opts | None = None,
+    pulse_cfg: SigpyPulseOpts | None = None,
     disp: bool = False,
 ):
+    """Design a Shinnar-LeRoux RF pulse using sigpy.
+
+    Parameters
+    ----------
+    flip_angle : float
+        Flip angle in radians (rad).
+    time_bw_product : float, default=4.0
+        Time-bandwidth product.
+    duration : float, default=0
+        Duration in seconds (s).
+    system : Opts, default=Opts()
+        System limits.
+    pulse_cfg : SigpyPulseOpts, default=None
+        Pulse configuration options.
+    disp : bool, default=False
+        Show sigpy plot outputs.
+
+    Returns
+    -------
+    signal : numpy.ndarray
+        RF waveform scaled to `flip_angle`.
+    t : numpy.ndarray
+        Time points (s) of the waveform samples.
+    pulse : numpy.ndarray
+        Unscaled RF waveform as returned by sigpy.
+    """
     if system is None:
         system = Opts.default
 
@@ -265,10 +310,36 @@ def make_sms(
     flip_angle: float,
     time_bw_product: float = 4.0,
     duration: float = 0.0,
-    system: Union[Opts, None] = None,
-    pulse_cfg: Union[SigpyPulseOpts, None] = None,
+    system: Opts | None = None,
+    pulse_cfg: SigpyPulseOpts | None = None,
     disp: bool = False,
 ):
+    """Design a simultaneous multi-slice (SMS) RF pulse using sigpy.
+
+    Parameters
+    ----------
+    flip_angle : float
+        Flip angle in radians (rad).
+    time_bw_product : float, default=4.0
+        Time-bandwidth product.
+    duration : float, default=0
+        Duration in seconds (s).
+    system : Opts, default=Opts()
+        System limits.
+    pulse_cfg : SigpyPulseOpts, default=None
+        Pulse configuration options.
+    disp : bool, default=False
+        Show sigpy plot outputs.
+
+    Returns
+    -------
+    signal : numpy.ndarray
+        RF waveform scaled to `flip_angle`.
+    t : numpy.ndarray
+        Time points (s) of the waveform samples.
+    pulse : numpy.ndarray
+        Unscaled multibanded RF waveform as returned by sigpy.
+    """
     if system is None:
         system = Opts.default
 

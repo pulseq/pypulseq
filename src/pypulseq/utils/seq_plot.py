@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import math
+import numbers
 import typing
 from typing import Literal
 
@@ -13,6 +14,7 @@ from matplotlib import pyplot as plt
 from pypulseq import eps
 from pypulseq.calc_rf_center import calc_rf_center
 from pypulseq.Sequence import parula
+from pypulseq.Sequence.block import get_block_gradients
 from pypulseq.supported_labels_rf_use import get_supported_labels
 from pypulseq.utils.cumsum import cumsum
 
@@ -83,7 +85,7 @@ class SeqPlot:
     def __init__(
         self,
         seq: Sequence,
-        label: str = str(),
+        label: str = '',
         show_blocks: bool = False,
         save: bool = False,
         time_range=(0, np.inf),
@@ -91,7 +93,7 @@ class SeqPlot:
         grad_disp: str = 'kHz/m',
         plot_now: bool = True,
         clear: bool = True,
-        overlay: 'SeqPlot' = None,
+        overlay: SeqPlot = None,
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
@@ -355,7 +357,7 @@ def _seq_plot(
     valid_time_units = ['s', 'ms', 'us']
     valid_grad_units = ['kHz/m', 'mT/m']
     valid_labels = get_supported_labels()
-    if not all(isinstance(x, (int, float)) for x in time_range) or len(time_range) != 2:
+    if not all(isinstance(x, numbers.Real) for x in time_range) or len(time_range) != 2:
         raise ValueError('Invalid time range')
     if time_disp not in valid_time_units:
         raise ValueError('Unsupported time unit')
@@ -647,10 +649,10 @@ def _seq_plot(
                         'xb',
                     )
 
-            grad_channels = ['gx', 'gy', 'gz']
-            for x in range(len(grad_channels)):  # Gradients
-                if getattr(block, grad_channels[x], None) is not None:
-                    grad = getattr(block, grad_channels[x])
+            grads = get_block_gradients(block, seq.system)  # Gradients in the physical (rotated) frame
+            for x in range(3):  # Gradients
+                if grads[x] is not None:
+                    grad = grads[x]
                     if grad.type == 'grad':
                         # We extend the shape by adding the first and the last points in an effort of making the
                         # display a bit less confusing...

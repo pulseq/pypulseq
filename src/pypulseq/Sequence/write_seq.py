@@ -1,6 +1,6 @@
 import hashlib
+import numbers
 from pathlib import Path
-from typing import Union
 from warnings import warn
 
 import numpy as np
@@ -11,7 +11,7 @@ from pypulseq.supported_labels_rf_use import get_supported_labels, get_supported
 version_major, version_minor, version_revision = __version__.split('.')[:3]
 
 
-def write(self, file_name: Union[str, Path], create_signature, remove_duplicates=True) -> Union[str, None]:
+def write(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 
@@ -67,11 +67,11 @@ def write(self, file_name: Union[str, Path], create_signature, remove_duplicates
                 output_file.write(f'{keys[block_counter]} ')
                 if isinstance(values[block_counter], str):
                     output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], (int, float)):
+                elif isinstance(values[block_counter], numbers.Real):
                     output_file.write(f'{values[block_counter]:0.9g} ')
                 elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
                     for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], (int, float)):
+                        if isinstance(values[block_counter][i], numbers.Real):
                             output_file.write(f'{values[block_counter][i]:0.9g} ')
                         else:
                             output_file.write(f'{values[block_counter][i]} ')
@@ -240,14 +240,38 @@ def write(self, file_name: Union[str, Path], create_signature, remove_duplicates
                 output_file.write(s)
             output_file.write('\n')
 
+        if len(self.rf_shim_library.data) != 0:
+            output_file.write('# Extension specification for RF shimming:\n')
+            output_file.write('# id num_chan magn_c1 phase_c1 magn_c2 phase_c2 ...\n')
+
+            tid = self.get_extension_type_ID('RF_SHIMS')
+            output_file.write(f'extension RF_SHIMS {tid}\n')
+
+            for k in self.rf_shim_library.data:
+                data = self.rf_shim_library.data[k]
+                s = f'{k:.0f} {len(data) // 2:.0f}' + ''.join(f' {d:g}' for d in data) + '\n'
+                output_file.write(s)
+            output_file.write('\n')
+
+        if len(self.rotation_library.data) != 0:
+            output_file.write('# Extension specification for rotation events:\n')
+            output_file.write('# id RotQuat0 RotQuatX RotQuatY RotQuatZ\n')
+            tid = self.get_extension_type_ID('ROTATIONS')
+            output_file.write(f'extension ROTATIONS {tid}\n')
+            id_format_str = '{:.0f} {:g} {:g} {:g} {:g}\n'
+            for k in self.rotation_library.data:
+                s = id_format_str.format(k, *[v + 0.0 for v in self.rotation_library.data[k]])
+                output_file.write(s)
+            output_file.write('\n')
+
         if len(self.shape_library.data) != 0:
             output_file.write('# Sequence Shapes\n')
             output_file.write('[SHAPES]\n\n')
             for k in self.shape_library.data:
                 shape_data = self.shape_library.data[k]
-                s = 'shape_id {:.0f}\n'.format(k)
+                s = f'shape_id {k:.0f}\n'
                 output_file.write(s)
-                s = 'num_samples {:.0f}\n'.format(shape_data[0])
+                s = f'num_samples {shape_data[0]:.0f}\n'
                 output_file.write(s)
                 s = ('{:.9g}\n' * len(shape_data[1:])).format(*shape_data[1:])
                 output_file.write(s)
@@ -279,7 +303,7 @@ def write(self, file_name: Union[str, Path], create_signature, remove_duplicates
         return md5
 
 
-def write_v141(self, file_name: Union[str, Path], create_signature, remove_duplicates=True) -> Union[str, None]:
+def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 
@@ -304,7 +328,19 @@ def write_v141(self, file_name: Union[str, Path], create_signature, remove_dupli
     ------
     RuntimeError
         If an unsupported definition is encountered.
+        If the sequence uses the RF shim extension, which is not supported by the file format v1.4.1.
     """
+    if len(self.rf_shim_library.data) != 0:
+        raise RuntimeError(
+            'The sequence uses the "RF shimming" extension, which is not supported by the file format v1.4.1. '
+            'Write the sequence in the current file format instead (v141_compat=False).'
+        )
+    if len(self.rotation_library.data) != 0:
+        raise RuntimeError(
+            'The sequence uses the rotation extension, which is incompatible with the file format v1.4.1. '
+            'Use write() without v141_compat.'
+        )
+
     # `>.0f` for decimals.
     # `>g` to truncate insignificant zeros.
     file_name = Path(file_name)
@@ -337,11 +373,11 @@ def write_v141(self, file_name: Union[str, Path], create_signature, remove_dupli
                 output_file.write(f'{keys[block_counter]} ')
                 if isinstance(values[block_counter], str):
                     output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], (int, float)):
+                elif isinstance(values[block_counter], numbers.Real):
                     output_file.write(f'{values[block_counter]:0.9g} ')
                 elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
                     for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], (int, float)):
+                        if isinstance(values[block_counter][i], numbers.Real):
                             output_file.write(f'{values[block_counter][i]:0.9g} ')
                         else:
                             output_file.write(f'{values[block_counter][i]} ')
@@ -380,7 +416,7 @@ def write_v141(self, file_name: Union[str, Path], create_signature, remove_dupli
             for k in self.rf_library.data:
                 lib = self.rf_library.data[k]
                 data1 = lib[0:4]
-                data2 = tuple(a + b * ppm_to_hz for a, b in zip(lib[8:10], lib[6:8]))
+                data2 = tuple(a + b * ppm_to_hz for a, b in zip(lib[8:10], lib[6:8], strict=True))
                 delay = round(lib[5] / self.rf_raster_time) * self.rf_raster_time * 1e6
                 s = id_format_str.format(k, *data1, delay, *data2)
                 output_file.write(s)
@@ -438,7 +474,7 @@ def write_v141(self, file_name: Union[str, Path], create_signature, remove_dupli
             for k in self.adc_library.data:
                 lib = self.adc_library.data[k]
                 data1 = (lib[0], lib[1] * 1e9, lib[2] * 1e6)
-                data2 = tuple(a + b * ppm_to_hz for a, b in zip(lib[5:7], lib[3:5]))
+                data2 = tuple(a + b * ppm_to_hz for a, b in zip(lib[5:7], lib[3:5], strict=True))
                 s = id_format_str.format(k, *data1, *data2)
                 output_file.write(s)
             output_file.write('\n')
@@ -505,9 +541,9 @@ def write_v141(self, file_name: Union[str, Path], create_signature, remove_dupli
             output_file.write('[SHAPES]\n\n')
             for k in self.shape_library.data:
                 shape_data = self.shape_library.data[k]
-                s = 'shape_id {:.0f}\n'.format(k)
+                s = f'shape_id {k:.0f}\n'
                 output_file.write(s)
-                s = 'num_samples {:.0f}\n'.format(shape_data[0])
+                s = f'num_samples {shape_data[0]:.0f}\n'
                 output_file.write(s)
                 s = ('{:.9g}\n' * len(shape_data[1:])).format(*shape_data[1:])
                 output_file.write(s)
