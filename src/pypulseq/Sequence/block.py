@@ -48,6 +48,13 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
         If a soft delay extension is used in a block of zero duration.
         If a soft delay extension is used in a block containing conventional events.
         If more than one rotation extension event is added to a block.
+        If multiple RF shim extensions are used in a block.
+
+    Warns
+    -----
+    UserWarning
+        If an RF shim extension is used in a block without an RF event.
+
     """
     events = block_to_events(*args)
     new_block = np.zeros(7, dtype=np.int32)
@@ -168,6 +175,14 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
                 duration = max(duration, event.default_duration)
                 ext = {'type': self.get_extension_type_ID('DELAYS'), 'ref': event_id}
                 extensions.append(ext)
+            elif event.type == 'rf_shim':
+                if hasattr(event, 'id'):
+                    event_id = event.id
+                else:
+                    event_id = register_rf_shim_event(self, event)
+
+                ext = {'type': self.get_extension_type_ID('RF_SHIMS'), 'ref': event_id}
+                extensions.append(ext)
             elif event.type == 'rot3D':
                 if rot_quaternion is not None:
                     raise ValueError('Only one rotation extension event can be added per block')
@@ -228,6 +243,18 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
                 if new_block[1:5].any():
                     raise RuntimeError(
                         'Soft delay extension can only be used in empty blocks (blocks containing no conventional events such as RF, adc or gradients).'
+                    )
+
+        # Sanity checks for the RF shims
+        if 'RF_SHIMS' in self.extension_string_idx:
+            n_rf_shims = sum([1 for e in extensions if e['type'] == self.get_extension_type_ID('RF_SHIMS')])
+            if n_rf_shims:
+                if n_rf_shims > 1:
+                    raise RuntimeError('Only one RF shim extension is allowed per block.')
+                if not new_block[1]:
+                    warnings.warn(
+                        f'RF shim extension in block {block_index} has no effect, as the block contains no RF event.',
+                        stacklevel=3,
                     )
         # Now we add the ID
         new_block[6] = extension_id
@@ -315,7 +342,7 @@ def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:
         return self.block_cache[block_index]
 
     block = SimpleNamespace()
-    attrs = ['block_duration', 'rf', 'gx', 'gy', 'gz', 'adc', 'label', 'soft_delay', 'rotation']
+    attrs = ['block_duration', 'rf', 'gx', 'gy', 'gz', 'adc', 'label', 'soft_delay', 'rotation', 'rf_shim']
     values = [None] * len(attrs)
     for att, val in zip(attrs, values, strict=True):
         setattr(block, att, val)
@@ -396,6 +423,19 @@ def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:
             if add_IDs:
                 block.soft_delay.id = delay_ext[1].item()
 
+        # Unpack RF Shim
+        rf_shim_ext = raw_block.ext[:, raw_block.ext[0] == self.get_extension_type_ID('RF_SHIMS', update=False)]
+        if rf_shim_ext.shape[-1] > 0:
+            if rf_shim_ext.shape[-1] > 1:
+                raise ValueError('Only one RF shim extension object per block is allowed')
+            data = self.rf_shim_library.data[rf_shim_ext[1].item()]
+            data = np.asarray(data)
+            block.rf_shim = SimpleNamespace()
+            block.rf_shim.type = 'rf_shim'
+            block.rf_shim.shim_vector = data[0::2] * np.exp(1j * data[1::2])
+            if add_IDs:
+                block.rf_shim.id = rf_shim_ext[1].item()
+
         # Unpack rotation
         rot_ext = raw_block.ext[:, raw_block.ext[0] == self.get_extension_type_ID('ROTATIONS', update=False)]
         if rot_ext.shape[-1] > 0:
@@ -414,6 +454,7 @@ def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:
                     and ext_id != self.get_extension_type_ID('LABELSET', update=False)
                     and ext_id != self.get_extension_type_ID('LABELINC', update=False)
                     and ext_id != self.get_extension_type_ID('DELAYS', update=False)
+                    and ext_id != self.get_extension_type_ID('RF_SHIMS', update=False)
                     and ext_id != self.get_extension_type_ID('ROTATIONS', update=False)
                 ):
                     warnings.warn(f'Unknown extension ID {ext_id}')
@@ -820,6 +861,27 @@ def register_soft_delay_event(self, event: SimpleNamespace) -> int:
     if self.use_block_cache and found:
         self.block_cache.clear()
     return soft_delay_id
+
+
+def register_rf_shim_event(self, event: SimpleNamespace) -> int:
+    """
+    Parameters
+    ----------
+    event : SimpleNamespace
+        RF shim event to be registered.
+
+    Returns
+    -------
+    int
+        ID of registered RF shim event.
+    """
+    # Interleave magnitudes and phases: (magn_c1, phase_c1, magn_c2, phase_c2, ...)
+    data = np.stack((np.abs(event.shim_vector), np.angle(event.shim_vector)), axis=-1).ravel()
+    data = tuple(data.tolist())
+    rf_shim_id, found = self.rf_shim_library.find_or_insert(new_data=data)
+    if self.use_block_cache and found:
+        self.block_cache.clear()
+    return rf_shim_id
 
 
 def register_rotation_event(self, event: SimpleNamespace) -> int:

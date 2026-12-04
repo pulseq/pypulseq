@@ -240,6 +240,19 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
                 output_file.write(s)
             output_file.write('\n')
 
+        if len(self.rf_shim_library.data) != 0:
+            output_file.write('# Extension specification for RF shimming:\n')
+            output_file.write('# id num_chan magn_c1 phase_c1 magn_c2 phase_c2 ...\n')
+
+            tid = self.get_extension_type_ID('RF_SHIMS')
+            output_file.write(f'extension RF_SHIMS {tid}\n')
+
+            for k in self.rf_shim_library.data:
+                data = self.rf_shim_library.data[k]
+                s = f'{k:.0f} {len(data) // 2:.0f}' + ''.join(f' {d:g}' for d in data) + '\n'
+                output_file.write(s)
+            output_file.write('\n')
+
         if len(self.rotation_library.data) != 0:
             output_file.write('# Extension specification for rotation events:\n')
             output_file.write('# id RotQuat0 RotQuatX RotQuatY RotQuatZ\n')
@@ -315,7 +328,13 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
     ------
     RuntimeError
         If an unsupported definition is encountered.
+        If the sequence uses the RF shim extension, which is not supported by the file format v1.4.1.
     """
+    if len(self.rf_shim_library.data) != 0:
+        raise RuntimeError(
+            'The sequence uses the "RF shimming" extension, which is not supported by the file format v1.4.1. '
+            'Write the sequence in the current file format instead (v141_compat=False).'
+        )
     if len(self.rotation_library.data) != 0:
         raise RuntimeError(
             'The sequence uses the rotation extension, which is incompatible with the file format v1.4.1. '
