@@ -50,8 +50,10 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
     self.label_inc_library = EventLibrary()
     self.label_set_library = EventLibrary()
     self.rf_library = EventLibrary()
+    self.rotation_library = EventLibrary()
     self.shape_library = EventLibrary()
     self.trigger_library = EventLibrary()
+    self.rf_shim_library = EventLibrary()
 
     # Raster times
     self.grad_raster_time = self.system.grad_raster_time
@@ -238,6 +240,25 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
                 for d in self.soft_delay_library.data.values():
                     if d[3] not in self.soft_delay_hints:
                         self.soft_delay_hints[d[3]] = d[0]
+            elif section[:18] == 'extension RF_SHIMS':
+                extension_id = int(section[18:])
+                self.set_extension_string_ID('RF_SHIMS', extension_id)
+                try:
+                    self.rf_shim_library = __read_and_parse_events(input_file, preproc=__preproc_rf_shim_data)
+                except ValueError:
+                    input_file.close()
+                    raise
+            elif section[:19] == 'extension ROTATIONS':
+                extension_id = int(section[19:])
+                self.set_extension_string_ID('ROTATIONS', extension_id)
+                self.rotation_library = __read_events(input_file, (1, 1, 1, 1), event_library=self.rotation_library)
+                # Normalize the rotation quaternions
+                for k in self.rotation_library.data:
+                    q = np.asarray(self.rotation_library.data[k], dtype=float)
+                    norm = np.linalg.norm(q)
+                    if norm == 0:
+                        raise ValueError('Invalid rotation quaternion in the ROTATIONS extension data')
+                    self.rotation_library.update(k, None, tuple(q / norm))
             else:
                 raise ValueError(f'Unknown section code: {section}')
 
@@ -638,17 +659,19 @@ def __read_events(
     return event_library
 
 
-def __read_and_parse_events(input_file, *args: Callable) -> EventLibrary:
+def __read_and_parse_events(input_file, *args: Callable, preproc: Callable | None = None) -> EventLibrary:
     """
     Read an event section of a sequence file and return a library of events.
 
-    Event data elements are converted using the provided parser(s). Default parser is `int()`.
+    Event data elements are converted using the provided parser(s). Default parser is `__str2num()`.
 
     Parameters
     ----------
     input_file : file
     args : Callable
         Event parsers.
+    preproc : Callable, optional
+        Event data pre-processor, applied to the parsed data of each event.
 
     Returns
     -------
@@ -665,9 +688,13 @@ def __read_and_parse_events(input_file, *args: Callable) -> EventLibrary:
         event_id = int(list_of_data_str[0])
         for i in range(1, len(list_of_data_str)):
             if i > len(args):
-                data.append(int(list_of_data_str[i]))
+                data.append(__str2num(list_of_data_str[i]))
             else:
                 data.append(args[i - 1](list_of_data_str[i]))
+
+        if preproc is not None:
+            data = preproc(data)
+
         event_library.insert(key_id=event_id, new_data=data)
         line = __strip_line(input_file)
 
@@ -848,3 +875,16 @@ def __fromstring(line, format_spec: list) -> list:
             raise ValueError(f'Unsupported format: {fmt}')
 
     return data
+
+
+def __preproc_rf_shim_data(data):
+    if len(data) != 2 * int(data[0]) + 1:
+        raise ValueError('Error reading RF shim extension data')
+    return tuple(float(d) for d in data[1:])
+
+
+def __str2num(value):
+    try:
+        return int(value)
+    except ValueError:
+        return float(value)

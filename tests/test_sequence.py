@@ -264,6 +264,26 @@ def seq6():
     return seq
 
 
+# Basic GRE sequence with RF shim (following MATLAB demoSeq/writeGRE_rfShim.m: no shim in the first repetition)
+def seq_rf_shim():
+    seq = Sequence()
+    n_rep = 4
+
+    for r in range(n_rep):
+        rf = pp.make_block_pulse(math.pi / 8, duration=1e-3)
+        if r == 0:
+            seq.add_block(rf)
+        else:
+            seq.add_block(rf, pp.make_rf_shim([1, np.exp(1j * 2 * np.pi / n_rep * r)]))
+        seq.add_block(pp.make_trapezoid('x', area=-500), pp.make_trapezoid('y', area=-500 + r * 250))
+        seq.add_block(
+            pp.make_trapezoid('x', area=1000, duration=10e-3),
+            pp.make_adc(num_samples=100, duration=10e-3),
+        )
+
+    return seq
+
+
 # Dummy seq ending with [TRAP] section
 def seq_trap_only():
     seq = Sequence()
@@ -313,6 +333,7 @@ sequence_zoo = [
     seq4,
     seq5,
     seq6,
+    seq_rf_shim,
     seq_trap_only,
     seq_adc_only,
     seq_ext_only,
@@ -328,6 +349,7 @@ seq_examples = [
     'write_gre_label_softdelay',
     'write_haste',
     'write_radial_gre',
+    'write_radial_gre_rot',
     'write_tse',
     'write_epi',
     'write_epi_label',
@@ -432,14 +454,28 @@ class TestSequence:
 
     # Test sequence.test_report() method
     def test_test_report(self, seq_func):
-        if seq_func.__name__ in seq_examples or seq_func.__name__ in ['seq2', 'seq3', 'seq4', 'seq5', 'seq6']:
+        if seq_func.__name__ in seq_examples or seq_func.__name__ in [
+            'seq2',
+            'seq3',
+            'seq4',
+            'seq5',
+            'seq6',
+            'seq_rf_shim',
+        ]:
             report = TestSequence.seq.test_report()
             assert isinstance(report, str), 'test_report() did not return a string'
             assert len(report) > 0, 'test_report() returned an empty string'
 
     # Test sequence.test_report_dict() method
     def test_test_report_dict(self, seq_func):
-        if seq_func.__name__ in seq_examples or seq_func.__name__ in ['seq2', 'seq3', 'seq4', 'seq5', 'seq6']:
+        if seq_func.__name__ in seq_examples or seq_func.__name__ in [
+            'seq2',
+            'seq3',
+            'seq4',
+            'seq5',
+            'seq6',
+            'seq_rf_shim',
+        ]:
             data = TestSequence.seq.test_report_dict()
 
             # Check return type
@@ -531,7 +567,10 @@ class TestSequence:
             assert a.c[0] == Approx(b.c[0], abs=1e2, rel=1e-3), (
                 f'First-order coefficients of piecewise-polynomial gradient waveform for channel {channel} do not match'
             )
-            assert a.c[1] == Approx(b.c[1], abs=1e-5, rel=1e-5), (
+            # Rotation quaternions are stored with %g precision in the .seq file, which slightly
+            # amplifies rounding differences in the rotated (physical) gradient waveforms
+            c1_rel = 1e-4 if seq_func.__name__ in ['write_radial_gre_rot'] else 1e-5
+            assert a.c[1] == Approx(b.c[1], abs=1e-5, rel=c1_rel), (
                 f'Zero-order coefficients of piecewise-polynomial gradient waveform for channel {channel} do not match'
             )
 
@@ -575,8 +614,15 @@ class TestSequence:
         assert len(seq2.block_events) == len(seq.block_events)
 
     def test_writeread_v141(self, seq_func, tmp_path):
-        # soft delays (seq6, write_gre_label_softdelay) and oversampled gradients (seq_oversampled_grad) are not supported in v141
-        if seq_func.__name__ not in ['seq6', 'write_gre_label_softdelay', 'seq_oversampled_grad']:
+        # soft delays (seq6, write_gre_label_softdelay), oversampled gradients (seq_oversampled_grad)
+        # and the rotation extension (write_radial_gre_rot) are not supported in v141
+        if seq_func.__name__ not in [
+            'seq6',
+            'write_gre_label_softdelay',
+            'seq_oversampled_grad',
+            'write_radial_gre_rot',
+            'seq_rf_shim',
+        ]:
             seq_name = str(seq_func.__name__)
             output_filename = tmp_path / (seq_name + '.seq')
 
