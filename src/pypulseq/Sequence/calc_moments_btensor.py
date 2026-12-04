@@ -24,7 +24,7 @@ def calc_moments_btensor(
     Parameters
     ----------
     seq : Sequence
-        The Pulseq sequence object to plot.
+        The Pulseq sequence object.
     calc_b : bool, default=True
         Toggle B-Tensor calculation.
     calc_m1 : bool, default=False
@@ -126,25 +126,6 @@ def calc_moments_btensor(
         g_tr = [_restrict_piecewise_linear(g_lin[i], t0, t1) for i in range(3)]
         g_tr = [_flip_after(g_tr[i], tref) for i in range(3)]
 
-        # integration grid inside repetition, up to TE
-        grids = []
-        for i in range(3):
-            grids.append(g_tr[i].x if g_tr[i] is not None else np.array([t0, te]))
-
-        t_int = _unique_sorted(np.concatenate(([t0, te], *grids)))
-        t_int = t_int[(t_int >= t0) & (t_int <= te)]
-        if t_int.size < 2:
-            t_int = np.array([t0, te], dtype=float)
-
-        # sample gradients on integration grid
-        g_samp = []
-        for i in range(3):
-            if g_tr[i] is None:
-                g_samp.append(np.zeros_like(t_int))
-            else:
-                vals = g_tr[i](t_int)
-                g_samp.append(np.nan_to_num(vals, nan=0.0))
-
         if calc_b:
             # q(t) = 2*pi * integral g dt (piecewise quadratic)
             q_pp = []
@@ -165,17 +146,16 @@ def calc_moments_btensor(
                     )
                     b[r, i, j] = float(PPoly(c, q_pp[i].x, extrapolate=False).antiderivative()(te))
 
-        if calc_m1:
+        # m_n = 2*pi * integral g(t) * (t - t0)^n dt, evaluated at TE (as in MATLAB)
+        for n, m, calc_m in ((1, m1, calc_m1), (2, m2, calc_m2), (3, m3, calc_m3)):
+            if not calc_m:
+                continue
             for i in range(3):
-                m1[r, i] = 2.0 * np.pi * _integrate_g_tn(g_samp[i], t_int - t0, n=1)
-
-        if calc_m2:
-            for i in range(3):
-                m2[r, i] = 2.0 * np.pi * _integrate_g_tn(g_samp[i], t_int - t0, n=2)
-
-        if calc_m3:
-            for i in range(3):
-                m3[r, i] = 2.0 * np.pi * _integrate_g_tn(g_samp[i], t_int - t0, n=3)
+                if g_tr[i] is None:
+                    continue
+                t_pow = _local_power_coefs(g_tr[i].x[:-1] - t0, n)
+                c = np.stack([np.convolve(g_tr[i].c[:, k], t_pow[:, k]) for k in range(g_tr[i].c.shape[1])], axis=-1)
+                m[r, i] = 2.0 * np.pi * float(PPoly(c, g_tr[i].x, extrapolate=False).antiderivative()(te))
 
     return b, m1, m2, m3
 
@@ -203,14 +183,13 @@ def _fill_pp_coefs(pp: PPoly | None, xn: np.ndarray) -> PPoly | None:
     order = c_old.shape[0]
     n_intervals = len(xn) - 1
 
-    # Find indices
-    idx = np.zeros(n_intervals, dtype=int)
-    for i in range(n_intervals):
-        matches = np.where(np.abs(x_old[:-1] - xn[i]) < 1e-14)[0]
-        if len(matches) > 0:
-            idx[i] = matches[0] + 1
-        else:
-            idx[i] = 0
+    # Find indices (both knot vectors are sorted, so use a binary search)
+    x_start = x_old[:-1]
+    pos = np.searchsorted(x_start, xn[:-1])
+    lo = np.clip(pos - 1, 0, x_start.size - 1)
+    hi = np.clip(pos, 0, x_start.size - 1)
+    idx = np.where(np.abs(x_start[hi] - xn[:-1]) < 1e-14, hi + 1, 0)
+    idx = np.where(np.abs(x_start[lo] - xn[:-1]) < 1e-14, lo + 1, idx)
 
     new_coefs = np.zeros((order, n_intervals))
 
@@ -235,7 +214,7 @@ def _restrict_piecewise_linear(pp_lin: PPoly | None, a: float, b: float) -> PPol
         return None
     knots = pp_lin.x
     grid = _unique_sorted(np.concatenate(([a], knots[(knots > a) & (knots < b)], [b])))
-    return _fill_pp_coefs(pp_lin, grid)  # ← Changed
+    return _fill_pp_coefs(pp_lin, grid)
 
 
 def _flip_after(pp_lin: PPoly | None, t_flip: float) -> PPoly | None:
@@ -249,7 +228,7 @@ def _flip_after(pp_lin: PPoly | None, t_flip: float) -> PPoly | None:
         return pp_lin
 
     grid = _unique_sorted(np.concatenate((x, [t_flip])))
-    pp2 = _fill_pp_coefs(pp_lin, grid)  # ← Changed
+    pp2 = _fill_pp_coefs(pp_lin, grid)
 
     x2 = pp2.x
     mask = x2[:-1] >= t_flip
@@ -258,18 +237,9 @@ def _flip_after(pp_lin: PPoly | None, t_flip: float) -> PPoly | None:
     return PPoly(c2, x2, extrapolate=False)
 
 
-def _integrate_g_tn(g: np.ndarray, t: np.ndarray, n: int) -> float:
+def _local_power_coefs(d: np.ndarray, n: int) -> np.ndarray:
     """
-    Exact integral of g(t)*t^n dt when g is piecewise-linear between breakpoints t.
-    g(t)=a*t+b => g*t^n = a*t^(n+1) + b*t^n
+    PPoly coefficients of (t - t0)^n on intervals starting at t0 + d.
+    (s + d)^n = sum_j comb(n, j) * d^(n - j) * s^j, highest power first.
     """
-    dt = np.diff(t)
-    if dt.size == 0:
-        return 0.0
-
-    a = np.divide(np.diff(g), dt, out=np.zeros_like(dt), where=dt != 0)
-    b = g[:-1] - a * t[:-1]
-    t0 = t[:-1]
-    t1 = t[1:]
-
-    return float(np.sum(a * (t1 ** (n + 2) - t0 ** (n + 2)) / (n + 2) + b * (t1 ** (n + 1) - t0 ** (n + 1)) / (n + 1)))
+    return np.stack([comb(n, j) * d ** (n - j) for j in range(n, -1, -1)])

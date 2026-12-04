@@ -222,3 +222,32 @@ def test_calc_moments_btensor_n_dummy():
 
     with pytest.raises(ValueError):
         seq.calc_moments_btensor(n_dummy=3)
+
+
+def test_calc_moments_btensor_gradient_at_refocusing():
+    # Gradient plateau crossing the refocusing center: the effective gradient is discontinuous there
+    sys = pp.Opts(max_grad=80, grad_unit='mT/m', max_slew=50, slew_unit='T/m/s')
+    seq = Sequence(sys)
+
+    rf90 = pp.make_block_pulse(flip_angle=np.pi / 2, duration=1e-3, system=sys, use='excitation')
+    rf180 = pp.make_block_pulse(flip_angle=np.pi, duration=1e-3, delay=3e-3, system=sys, use='refocusing')
+    g = pp.make_trapezoid(channel='y', system=sys, amplitude=0.5 * sys.max_grad, duration=10e-3)
+
+    seq.add_block(rf90)
+    seq.add_block(rf180, g)
+    seq.add_block(pp.make_delay(10e-3))
+
+    b, m1, m2, m3 = seq.calc_moments_btensor(True, True, True, True, 0)
+
+    # Reference: midpoint-rule integration of the sign-flipped gradient from excitation to TE
+    t_exc, _, t_ref, _ = seq.rf_times()
+    t0, tref = t_exc[0], t_ref[0]
+    te = 2 * tref - t0
+    n = 1_000_000
+    t = t0 + (np.arange(n) + 0.5) * (te - t0) / n
+    gy = seq.get_gradients()[1](t) * np.where(t < tref, 1, -1)
+    dt = (te - t0) / n
+    for order, m in ((1, m1), (2, m2), (3, m3)):
+        np.testing.assert_allclose(m[0, 1], 2 * np.pi * np.sum(gy * (t - t0) ** order) * dt, rtol=1e-6)
+    q = 2 * np.pi * np.cumsum(gy) * dt
+    np.testing.assert_allclose(b[0, 1, 1], np.sum(q**2) * dt, rtol=1e-4)
