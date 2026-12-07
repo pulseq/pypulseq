@@ -27,7 +27,12 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Operating System :: OS Independent",
 ]
-dependencies = ["matplotlib>=3.5.2", "numpy>=1.23", "scipy>=1.14"]
+dependencies = [
+  "matplotlib>=3.5.2",
+  "numpy>=1.23",
+  "scipy>=1.14",
+  "typing_extensions",
+]
 
 [project.optional-dependencies]
 sigpy = ["sigpy>=0.1.26"]
@@ -139,3 +144,18 @@ markers = ["sigpy: tests that require sigpy"]
 skip = '.git*'
 check-hidden = true
 ignore-words-list = 'te,fo,nd,maked,datas,iten,itel,tread,Reson,Ser'
+
+# MyPy section
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = false
+check_untyped_defs = false
+warn_no_return = false
+warn_unreachable = false
+exclude = ["examples", "doc"]
+enable_error_code = ["ignore-without-code"]
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["sigpy", "sigpy.*", "sounddevice", "mplcursors"]
+ignore_missing_imports = true
