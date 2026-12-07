@@ -1,20 +1,54 @@
+from __future__ import annotations
+
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import numpy as np
 
-import pypulseq as pp
 from pypulseq import eps
+
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
 logger = logging.getLogger(__name__)
 
+KSpaceTuple = tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]
+KSpaceResult = dict[str, Any] | KSpaceTuple
 
+
+@overload
 def calculate_kspace(
-    seq: pp.Sequence,
+    seq: Sequence,
+    trajectory_delay: float | list[float] | np.ndarray = 0.0,
+    gradient_offset: float | list[float] | np.ndarray = 0.0,
+    output_as_dict: Literal[False] = False,
+) -> KSpaceTuple: ...
+
+
+@overload
+def calculate_kspace(
+    seq: Sequence,
+    trajectory_delay: float | list[float] | np.ndarray = 0.0,
+    gradient_offset: float | list[float] | np.ndarray = 0.0,
+    output_as_dict: Literal[True] = True,
+) -> dict[str, Any]: ...
+
+
+@overload
+def calculate_kspace(
+    seq: Sequence,
     trajectory_delay: float | list[float] | np.ndarray = 0.0,
     gradient_offset: float | list[float] | np.ndarray = 0.0,
     output_as_dict: bool = False,
-) -> dict | tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]:
+) -> KSpaceResult: ...
+
+
+def calculate_kspace(
+    seq: Sequence,
+    trajectory_delay: float | list[float] | np.ndarray = 0.0,
+    gradient_offset: float | list[float] | np.ndarray = 0.0,
+    output_as_dict: bool = False,
+) -> KSpaceResult:
     """
     Calculates the k-space trajectory of the entire pulse sequence.
 
@@ -51,8 +85,9 @@ def calculate_kspace(
 
     When `output_as_dict=True`, the returned dictionary contains the additional keys `t_ktraj` and `slice_pos`.
     """
-    if np.any(np.abs(trajectory_delay) > 100e-6):
-        raise Warning(f'Trajectory delay of {trajectory_delay * 1e6} us is suspiciously high')
+    trajectory_delay_array = np.asarray(trajectory_delay, dtype=float)
+    if np.any(np.abs(trajectory_delay_array) > 100e-6):
+        raise Warning(f'Trajectory delay of {trajectory_delay_array * 1e6} us is suspiciously high')
 
     def _build_time_axis(
         time_candidates: np.ndarray,
@@ -92,16 +127,17 @@ def calculate_kspace(
     ) -> np.ndarray:
         k_traj = np.zeros((n_grad_channels, len(t_ktraj)))
         for i in range(n_grad_channels):
-            if grad_moments_pp[i] is None:
+            grad_moment_pp = grad_moments_pp[i]
+            if grad_moment_pp is None:
                 continue
 
             idx_in_support = np.where(
                 np.logical_and(
-                    t_ktraj >= t_acc * round(t_acc_inv * grad_moments_pp[i].x[0]),
-                    t_ktraj <= t_acc * round(t_acc_inv * grad_moments_pp[i].x[-1]),
+                    t_ktraj >= t_acc * round(t_acc_inv * grad_moment_pp.x[0]),
+                    t_ktraj <= t_acc * round(t_acc_inv * grad_moment_pp.x[-1]),
                 )
             )[0]
-            k_traj[i, idx_in_support] = grad_moments_pp[i](t_ktraj[idx_in_support])
+            k_traj[i, idx_in_support] = grad_moment_pp(t_ktraj[idx_in_support])
             if t_ktraj[idx_in_support[-1]] < t_ktraj[-1]:
                 k_traj[i, idx_in_support[-1] + 1 :] = k_traj[i, idx_in_support[-1]]
 
@@ -168,12 +204,13 @@ def calculate_kspace(
         # Position in x, y, z
         slice_pos = np.zeros((n_grad_channels, len(t_excitation)))
         for j in range(n_grad_channels):
-            if grad_waveforms_pp[j] is None:
+            grad_waveform_pp = grad_waveforms_pp[j]
+            if grad_waveform_pp is None:
                 slice_pos[j] = np.nan
             else:
                 # Estimate slice position from RF frequency offset divided by slice-select gradient amplitude.
                 # Check for divisions by zero to avoid numpy warning.
-                grad_at_excitation = np.array(grad_waveforms_pp[j](t_excitation))
+                grad_at_excitation = np.array(grad_waveform_pp(t_excitation))
                 slice_pos[j, grad_at_excitation != 0.0] = (
                     fp_excitation[0, grad_at_excitation != 0.0] / grad_at_excitation[grad_at_excitation != 0.0]
                 )
@@ -184,24 +221,26 @@ def calculate_kspace(
         slice_pos = np.zeros((n_grad_channels, 0))
 
     # Integrate waveforms as piecewise polynomials (pp) to produce gradient moments
-    grad_moments_pp = []
-    time_candidates = []
+    grad_moments_pp: list[Any | None] = []
+    time_candidates_list: list[np.ndarray] = []
     for i in range(n_grad_channels):
-        if grad_waveforms_pp[i] is None:
+        grad_waveform_pp = grad_waveforms_pp[i]
+        if grad_waveform_pp is None:
             grad_moments_pp.append(None)
             continue
 
-        grad_moments_pp.append(grad_waveforms_pp[i].antiderivative())
-        time_candidates.append(grad_moments_pp[i].x)
+        grad_moment_pp = grad_waveform_pp.antiderivative()
+        grad_moments_pp.append(grad_moment_pp)
+        time_candidates_list.append(grad_moment_pp.x)
         # "Sample" ramps for display purposes.  Otherwise piecewise-linear display (plot) fails
-        ramp_idx = np.flatnonzero(np.abs(grad_moments_pp[i].c[0, :]) > 1e-7 * seq.system.max_slew)
+        ramp_idx = np.flatnonzero(np.abs(grad_moment_pp.c[0, :]) > 1e-7 * seq.system.max_slew)
 
         # Do nothing if there are no ramps
         if ramp_idx.shape[0] == 0:
             continue
 
-        starts = np.int64(np.floor((grad_moments_pp[i].x[ramp_idx] + eps) / seq.grad_raster_time))
-        ends = np.int64(np.ceil((grad_moments_pp[i].x[ramp_idx + 1] - eps) / seq.grad_raster_time))
+        starts = np.int64(np.floor((grad_moment_pp.x[ramp_idx] + eps) / seq.grad_raster_time))
+        ends = np.int64(np.ceil((grad_moment_pp.x[ramp_idx + 1] - eps) / seq.grad_raster_time))
 
         # Create all ranges starts[0]:ends[0], starts[1]:ends[1], etc.
         lengths = ends - starts + 1
@@ -212,9 +251,9 @@ def calculate_kspace(
         # the final indices: [starts[0], 1, 1, starts[1]-starts[0]-lengths[0]+1, 1, etc.]
         inds[start_inds] = np.concatenate(([starts[0]], np.diff(starts) - lengths[:-1] + 1))
 
-        time_candidates.append(np.cumsum(inds) * seq.grad_raster_time)
-    if len(time_candidates) > 0:
-        time_candidates = np.concatenate(time_candidates)
+        time_candidates_list.append(np.cumsum(inds) * seq.grad_raster_time)
+    if len(time_candidates_list) > 0:
+        time_candidates = np.concatenate(time_candidates_list)
     else:
         time_candidates = np.zeros(0)
 

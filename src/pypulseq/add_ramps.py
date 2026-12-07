@@ -1,5 +1,6 @@
 from copy import copy
 from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 
@@ -62,7 +63,7 @@ def add_ramps(
         system = copy(system)
         system.max_slew = max_slew
 
-    k = np.vstack(k)
+    k = np.vstack(cast(Any, k))
     num_channels = k.shape[0]
     k = np.vstack((k, np.zeros((3 - num_channels, k.shape[1]))))  # Pad with zeros if needed
 

@@ -8,13 +8,13 @@ from pypulseq import eps
 
 def paper_plot(
     seq,
-    time_range: tuple[float] = (0, np.inf),
+    time_range: tuple[float, float] = (0, np.inf),
     line_width: float = 1.2,
-    axes_color: tuple[float] = (0.5, 0.5, 0.5),
+    axes_color: tuple[float, float, float] = (0.5, 0.5, 0.5),
     rf_color: str = 'black',
     gx_color: str = 'blue',
     gy_color: str = 'red',
-    gz_color: tuple[float] = (0, 0.5, 0.3),
+    gz_color: tuple[float, float, float] = (0, 0.5, 0.3),
     rf_plot: Literal['abs', 'real', 'imag'] = 'abs',
 ):
     """
@@ -52,13 +52,13 @@ def paper_plot(
     if wave_data[0].size + wave_data[1].size + wave_data[2].size:
         gwm = np.max(np.abs(np.concatenate(wave_data[:3], axis=1)), axis=1)
     else:
-        gwm = (-eps, eps)
+        gwm = np.array([-eps, eps])
     if t_adc.size:
         gwm[0] = max(gwm[0], t_adc[-1])
     if wave_data[3].size:
         rfm = np.max(np.abs(wave_data[3]), axis=1)
     else:
-        rfm = (-eps, eps)
+        rfm = np.array([-eps, eps])
 
     # Handle complex RF
     if rf_plot == 'real':

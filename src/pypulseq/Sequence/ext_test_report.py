@@ -31,16 +31,16 @@ def ext_test_report_data(self) -> dict[str, Any]:
         - timing_error_report: list
     """
     # Find RF pulses and list flip angles
-    flip_angles_deg = []
+    flip_angles_deg_list = []
     for k in self.rf_library.data:
         lib_data = self.rf_library.data[k]
         if len(self.rf_library.type) >= k:
             rf = self.rf_from_lib_data(lib_data, self.rf_library.type[k])
         else:
             rf = self.rf_from_lib_data(lib_data)
-        flip_angles_deg.append(np.abs(np.sum(rf.signal[:-1] * (rf.t[1:] - rf.t[:-1]))) * 360)
+        flip_angles_deg_list.append(np.abs(np.sum(rf.signal[:-1] * (rf.t[1:] - rf.t[:-1]))) * 360)
 
-    flip_angles_deg = np.unique(flip_angles_deg)
+    flip_angles_deg = np.unique(flip_angles_deg_list)
 
     # Calculate TE, TR
     duration, num_blocks, event_count = self.duration()
@@ -107,7 +107,7 @@ def ext_test_report_data(self) -> dict[str, Any]:
         k_repeat = np.zeros(k_len)
         k_storage = np.zeros(k_len)
         k_storage_next = 0
-        k_map = {}
+        k_map: dict[Any, int] = {}
         keys = np.round(k_traj_adc / k_threshold).astype(np.int32)
         for i in range(k_len):
             key_string = tuple(keys[:, i])

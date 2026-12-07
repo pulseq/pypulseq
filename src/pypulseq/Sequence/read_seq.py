@@ -2,6 +2,7 @@ import re
 import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any, Literal
 
 import numpy as np
 
@@ -11,6 +12,9 @@ from pypulseq.compress_shape import compress_shape
 from pypulseq.decompress_shape import decompress_shape
 from pypulseq.event_lib import EventLibrary
 from pypulseq.supported_labels_rf_use import get_supported_labels
+
+LineOrEof = str | Literal[-1]
+DefinitionValue = str | float | np.ndarray
 
 
 def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
@@ -479,7 +483,7 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
         self.remove_duplicates(in_place=True)
 
 
-def __read_definitions(input_file) -> dict[str, str]:
+def __read_definitions(input_file) -> dict[str, DefinitionValue]:
     """
     Read the [DEFINITIONS] section of a sequence fil and return a map of key/value entries.
 
@@ -493,15 +497,18 @@ def __read_definitions(input_file) -> dict[str, str]:
     definitions : dict{str, str}
         Dict object containing key value pairs of definitions.
     """
-    definitions = {}
+    definitions: dict[str, DefinitionValue] = {}
     line = __skip_comments(input_file)
     while line != -1 and not (line == '' or line[0] == '#'):
         tok = line.split(' ')
         try:  # Try converting every element into a float
             [float(x) for x in tok[1:]]
-            value = np.array(tok[1:], dtype=float)
-            if len(value) == 1:  # Avoid array structure for single elements
-                value = value[0]
+            value_array = np.array(tok[1:], dtype=float)
+            value: DefinitionValue
+            if len(value_array) == 1:  # Avoid array structure for single elements
+                value = float(value_array[0])
+            else:
+                value = value_array
             definitions[tok[0]] = value
         except ValueError:  # Try clause did not work!
             definitions[tok[0]] = line[len(tok[0]) + 1 :].strip()
@@ -526,7 +533,7 @@ def __read_version(input_file) -> tuple[int, int, int]:
     """
     line = __strip_line(input_file)
     major, minor, revision = 0, 0, 0
-    while line != '' and line[0] != '#':
+    while isinstance(line, str) and line != '' and line[0] != '#':
         tok = line.split(' ')
         if tok[0] == 'major':
             major = int(tok[1])
@@ -545,7 +552,7 @@ def __read_version(input_file) -> tuple[int, int, int]:
 
 def __read_blocks(
     input_file, block_duration_raster: float, version_combined: int
-) -> tuple[dict[int, np.ndarray], list[float], list[int]]:
+) -> tuple[dict[int, np.ndarray], dict[int, float], dict[int, int]]:
     """
     Read the [BLOCKS] section of a sequence file and return the event table.
 
@@ -563,20 +570,21 @@ def __read_blocks(
     delay_idx : list
         Delay IDs.
     """
-    event_table = {}
-    block_durations = {}
-    delay_idx = {}
+    event_table: dict[int, np.ndarray] = {}
+    block_durations: dict[int, float] = {}
+    delay_idx: dict[int, int] = {}
     line = __strip_line(input_file)
 
-    while line != '' and line != '#':
-        block_events = np.fromstring(line, dtype=int, sep=' ')
+    while isinstance(line, str) and line != '' and line != '#':
+        block_events = np.asarray(line.split(), dtype=int)
 
+        block_id = int(block_events[0])
         if version_combined <= 1002001:
-            event_table[block_events[0]] = np.array([0, *block_events[2:], 0])
+            event_table[block_id] = np.array([0, *block_events[2:], 0])
         else:
-            event_table[block_events[0]] = np.array([0, *block_events[2:]])
+            event_table[block_id] = np.array([0, *block_events[2:]])
 
-        delay_id = block_events[0]
+        delay_id = block_id
         if version_combined >= 1004000:
             block_durations[delay_id] = block_events[1] * block_duration_raster
         else:
@@ -589,10 +597,10 @@ def __read_blocks(
 
 def __read_events(
     input_file,
-    scale: tuple | None = None,
+    scale: tuple[float, ...] | None = None,
     event_type: str = '',
-    event_library: EventLibrary = None,
-    append=None,
+    event_library: EventLibrary | None = None,
+    append: float | None = None,
 ) -> EventLibrary:
     """
     Read an event section of a sequence file and return a library of events.
@@ -617,42 +625,42 @@ def __read_events(
         event_library = EventLibrary()
 
     # New in v1.5.0 : generate format string; NaN labels character param(s) for 'use' attribute
-    line, scale, format_spec = __read_format(input_file, scale)
-    data_mask = np.isfinite(scale)
-    type_idx = np.where(np.logical_not(data_mask))[0]
+    line, scale_array, format_spec = __read_format(input_file, scale)
+    data_mask: np.ndarray | None = np.isfinite(scale_array)
+    type_idx_array = np.where(np.logical_not(data_mask))[0]
 
-    if len(type_idx) > 1:
+    type_idx: int | None
+    if len(type_idx_array) > 1:
         raise ValueError('Only one type field (marked as NaN) can be provided in scale.')
-    if len(type_idx) == 0:
+    if len(type_idx_array) == 0:
         type_idx = None
         data_mask = None
     else:
-        type_idx = type_idx.item()
+        type_idx = type_idx_array.item()
 
-    while line != '' and line != '#':
-        data = __fromstring(line, format_spec)
-        event_id = data[0]
+    while isinstance(line, str) and line != '' and line != '#':
+        parsed_data = __fromstring(line, format_spec)
+        event_id = int(parsed_data[0])
 
         if type_idx is not None:
-            event_type = data[type_idx + 1]  # Need +1 because of the event_id in the first position
+            event_type = str(parsed_data[type_idx + 1])  # Need +1 because of the event_id in the first position
 
-        data = data[1:]
-        data = tuple(data[n] * scale[n] if isinstance(data[n], str) is False else data[n] for n in range(len(data)))
+        data_values = parsed_data[1:]
+        data: tuple[Any, ...] = tuple(
+            data_values[n] * scale_array[n] if not isinstance(data_values[n], str) else data_values[n]
+            for n in range(len(data_values))
+        )
 
         if append is not None:
             data = (*data, append)
 
+        if data_mask is not None:
+            data = tuple(np.asarray(data, dtype=object)[data_mask])
+
         if event_type == '' and type_idx is None:
-            if data_mask is None:
-                event_library.insert(key_id=event_id, new_data=data)
-            else:
-                event_library.insert(key_id=event_id, new_data=data[data_mask])
+            event_library.insert(key_id=event_id, new_data=data)
         else:
-            if data_mask is None:
-                event_library.insert(key_id=event_id, new_data=data, data_type=event_type)
-            else:
-                data = tuple(np.asarray(data, dtype=object)[data_mask])
-                event_library.insert(key_id=event_id, new_data=data, data_type=event_type)
+            event_library.insert(key_id=event_id, new_data=data, data_type=event_type)
 
         line = __strip_line(input_file)
 
@@ -681,7 +689,7 @@ def __read_and_parse_events(input_file, *args: Callable, preproc: Callable | Non
     event_library = EventLibrary()
     line = __strip_line(input_file)
 
-    while line != '' and line != '#':
+    while isinstance(line, str) and line != '' and line != '#':
         list_of_data_str = re.split(r'(\s+)', line)
         list_of_data_str = [d for d in list_of_data_str if d != ' ']
         data = []  # np.zeros(len(list_of_data_str) - 1, dtype=np.int32)
@@ -726,10 +734,10 @@ def __read_shapes(input_file, force_convert_uncompressed: bool) -> EventLibrary:
             break
         tok = line.split(' ')
         num_samples = int(tok[1])
-        data = []
+        shape_values: list[float] = []
         line = __skip_comments(input_file)
         while line != -1 and line != '' and line != '#':
-            data.append(float(line))
+            shape_values.append(float(line))
             line = __strip_line(input_file)
 
         eof_reached = line == -1
@@ -738,23 +746,24 @@ def __read_shapes(input_file, force_convert_uncompressed: bool) -> EventLibrary:
 
         # Check if conversion is needed: in v1.4.x we use length(data)==num_samples
         # As a marker for the uncompressed (stored) data. In older versions this condition could occur by chance
-        if force_convert_uncompressed and len(data) == num_samples:
+        shape_data: np.ndarray
+        if force_convert_uncompressed and len(shape_values) == num_samples:
             shape = SimpleNamespace()
-            shape.data = data
+            shape.data = shape_values
             shape.num_samples = num_samples
             shape = compress_shape(decompress_shape(shape, force_decompression=True))
-            data = np.array([shape.num_samples, *shape.data])
+            shape_data = np.array([shape.num_samples, *shape.data])
         else:
-            data.insert(0, num_samples)
-            data = np.asarray(data)
-        shape_library.insert(key_id=shape_id, new_data=data)
+            shape_values.insert(0, num_samples)
+            shape_data = np.asarray(shape_values)
+        shape_library.insert(key_id=shape_id, new_data=shape_data)
 
         if eof_reached:
             break
     return shape_library
 
 
-def __skip_comments(input_file, stop_before_section: bool = False) -> str:
+def __skip_comments(input_file, stop_before_section: bool = False) -> LineOrEof:
     """
     Read lines of skipping blank lines and comments and return the next non-comment line.
 
@@ -774,6 +783,7 @@ def __skip_comments(input_file, stop_before_section: bool = False) -> str:
         temp_pos = input_file.tell()
         line = __strip_line(input_file)
 
+    next_line: LineOrEof
     if line != -1:
         if stop_before_section and line[0] == '[':
             input_file.seek(temp_pos, 0)
@@ -786,7 +796,7 @@ def __skip_comments(input_file, stop_before_section: bool = False) -> str:
     return next_line
 
 
-def __strip_line(input_file) -> str:
+def __strip_line(input_file) -> LineOrEof:
     """
     Removes spaces and newline whitespaces.
 
@@ -804,7 +814,7 @@ def __strip_line(input_file) -> str:
     return line.strip() if line != '' else -1
 
 
-def __read_format(input_file, scale: tuple) -> tuple[list, tuple, list]:
+def __read_format(input_file, scale: tuple[float, ...] | None) -> tuple[LineOrEof, np.ndarray, list[str]]:
     """
     Generate a format specifier list based on the scale vector.
 
@@ -832,14 +842,16 @@ def __read_format(input_file, scale: tuple) -> tuple[list, tuple, list]:
     line = __strip_line(input_file)
 
     if scale is None:
+        if not isinstance(line, str):
+            raise ValueError('Unexpected end of file while reading event format')
         tok = line.strip().split()
-        scale = (len(tok) - 1) * (1,)
+        scale = (len(tok) - 1) * (1.0,)
 
-    scale = np.array(scale, dtype=float)
-    is_num = np.isfinite(scale)
+    scale_array = np.array(scale, dtype=float)
+    is_num = np.isfinite(scale_array)
     format_spec = ['%f' if value else '%s' for value in is_num]
 
-    return line, scale, format_spec
+    return line, scale_array, format_spec
 
 
 def __fromstring(line, format_spec: list) -> list:

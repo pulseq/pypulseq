@@ -8,7 +8,7 @@ def calculate_gradient_spectrum(
     max_frequency: float = 2000.0,
     window_width: float = 0.05,
     frequency_oversampling: float = 3.0,
-    time_range: list[float] | None = None,
+    time_range: tuple[float, float] | list[float] | None = None,
     plot: bool = True,
     combine_mode: str = 'max',
     use_derivative: bool = False,

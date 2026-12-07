@@ -28,8 +28,8 @@ def points_to_waveform(amplitudes: np.ndarray, grad_raster_time: float, times: n
 
     grd = (
         np.arange(
-            start=round(np.min(times) / grad_raster_time),
-            stop=round(np.max(times) / grad_raster_time),
+            round(np.min(times) / grad_raster_time),
+            round(np.max(times) / grad_raster_time),
         )
         * grad_raster_time
     )

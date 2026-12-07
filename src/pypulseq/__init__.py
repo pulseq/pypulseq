@@ -5,7 +5,7 @@ import numpy as np
 # =========
 # VERSION
 # =========
-__version__ = importlib.metadata.version("pypulseq")
+__version__: str = importlib.metadata.version("pypulseq")
 
 
 # =========

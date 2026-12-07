@@ -10,6 +10,7 @@ from typing import Literal
 import matplotlib as mpl
 import numpy as np
 from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 
 from pypulseq import eps
 from pypulseq.calc_rf_center import calc_rf_center
@@ -82,6 +83,8 @@ class SeqPlot:
     vlines : dict (axis -> Line2D) if show_guides enabled
     """
 
+    stacked: bool
+
     def __init__(
         self,
         seq: Sequence,
@@ -93,7 +96,7 @@ class SeqPlot:
         grad_disp: str = 'kHz/m',
         plot_now: bool = True,
         clear: bool = True,
-        overlay: SeqPlot = None,
+        overlay: SeqPlot | None = None,
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
@@ -103,33 +106,29 @@ class SeqPlot:
             show_guides = False
 
         # Prepare fig1/fig2 from overlay if provided
+        fig1: Figure | None = None
+        fig2: Figure | None = None
         if overlay is not None:
             if overlay.__class__.__name__ != 'SeqPlot':  # not sure why isinstance() does not work here
                 raise ValueError('overlay must be an instance of SeqPlot or None')
 
             # If the overlay's figure objects have been closed, create new figures instead.
-            fig1 = (
-                overlay.fig1
-                if getattr(overlay, 'fig1', None) and plt.fignum_exists(getattr(overlay.fig1, 'number', None))
-                else None
-            )
-            fig2 = (
-                overlay.fig2
-                if getattr(overlay, 'fig2', None) and plt.fignum_exists(getattr(overlay.fig2, 'number', None))
-                else None
-            )
+            overlay_fig1 = getattr(overlay, 'fig1', None)
+            if overlay_fig1 is not None and plt.fignum_exists(overlay_fig1.number):
+                fig1 = overlay_fig1
+            overlay_fig2 = getattr(overlay, 'fig2', None)
+            if overlay_fig2 is not None and plt.fignum_exists(overlay_fig2.number):
+                fig2 = overlay_fig2
 
             # Force using overlay stacking mode and avoid clearing the overlay by default.
-            stacked = overlay.stacked
+            stacked = bool(overlay.stacked)
             clear = False
-        else:
-            fig1, fig2 = None, None
 
         self.seq = seq
         self.stacked = stacked
-        self._cursors = []
+        self._cursors: list[typing.Any] = []
         self._vlines = None  # populated if show_guides enabled
-        self._guide_cids = []  # mpl_connect IDs for motion events
+        self._guide_cids: list[tuple[typing.Any, int]] = []  # (canvas, mpl_connect ID) pairs for motion events
         self._show_guides = show_guides
 
         # Respect plot_now even when matplotlib interactive mode is enabled:

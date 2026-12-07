@@ -1,7 +1,18 @@
 from types import SimpleNamespace
+from typing import Any, overload
+
+BlockEvent = SimpleNamespace | dict[Any, Any] | float | int | None
 
 
-def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace, ...]:
+@overload
+def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace | float, ...]: ...
+
+
+@overload
+def block_to_events(*args: BlockEvent) -> tuple[BlockEvent, ...]: ...
+
+
+def block_to_events(*args: BlockEvent) -> tuple[BlockEvent, ...]:
     """
     Converts `args` from a block to a list of events. If `args` is already a list of event(s), returns it unmodified.
 
@@ -19,12 +30,10 @@ def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace, ..
         events = list(vars(args[0]).values())  # Get all attrs
         events = list(filter(lambda filter_none: filter_none is not None, events))  # Filter None attributes
         events = __get_label_events_if_any(*events)  # Flatten label events from dict datatype
-        events = tuple(events)
+        return tuple(events)
 
-    else:  # args is a tuple of events
-        return args
-
-    return events
+    # args is a tuple of events
+    return args
 
 
 def __get_label_events_if_any(*events: list) -> list:

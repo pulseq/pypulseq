@@ -132,8 +132,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write('# ..      Hz/m  Hz/m Hz/m        ..         ..          us\n')
             output_file.write('[GRADIENTS]\n')
             id_format_str = '{:.0f} {:12g} {:12g} {:12g} {:.0f} {:.0f} {:.0f}\n'  # Refer lines 20-21
-            keys = np.array(list(self.grad_library.data.keys()))
-            for k in keys[arb_grad_mask]:
+            grad_keys = np.array(list(self.grad_library.data.keys()))
+            for k in grad_keys[arb_grad_mask]:
                 s = id_format_str.format(
                     k,
                     *self.grad_library.data[k][:5],
@@ -147,9 +147,9 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write('# id amplitude rise flat fall delay\n')
             output_file.write('# ..      Hz/m   us   us   us    us\n')
             output_file.write('[TRAP]\n')
-            keys = np.array(list(self.grad_library.data.keys()))
+            grad_keys = np.array(list(self.grad_library.data.keys()))
             id_format_str = '{:2.0f} {:12g} {:3.0f} {:4.0f} {:3.0f} {:3.0f}\n'
-            for k in keys[trap_grad_mask]:
+            for k in grad_keys[trap_grad_mask]:
                 data = np.copy(self.grad_library.data[k])  # Make a copy to leave the original untouched
                 data[1:] = np.round(1e6 * data[1:])
                 """
@@ -435,8 +435,8 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write('# ..      Hz/m       ..         ..          us\n')
             output_file.write('[GRADIENTS]\n')
             id_format_str = '{:.0f} {:12g} {:.0f} {:.0f} {:.0f}\n'  # Refer lines 20-21
-            keys = np.array(list(self.grad_library.data.keys()))
-            for k in keys[arb_grad_mask]:
+            grad_keys = np.array(list(self.grad_library.data.keys()))
+            for k in grad_keys[arb_grad_mask]:
                 s = id_format_str.format(
                     k,
                     self.grad_library.data[k][0],
@@ -451,9 +451,9 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write('# id amplitude rise flat fall delay\n')
             output_file.write('# ..      Hz/m   us   us   us    us\n')
             output_file.write('[TRAP]\n')
-            keys = np.array(list(self.grad_library.data.keys()))
+            grad_keys = np.array(list(self.grad_library.data.keys()))
             id_format_str = '{:2.0f} {:12g} {:3.0f} {:4.0f} {:3.0f} {:3.0f}\n'
-            for k in keys[trap_grad_mask]:
+            for k in grad_keys[trap_grad_mask]:
                 data = np.copy(self.grad_library.data[k])  # Make a copy to leave the original untouched
                 data[1:] = np.round(1e6 * data[1:])
                 """

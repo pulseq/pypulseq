@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from pypulseq.convert import convert
 
 
@@ -49,6 +51,8 @@ class Opts:
         If invalid `grad_unit` is passed. Must be one of 'Hz/m', 'mT/m' or 'rad/ms/mm'.
         If invalid `slew_unit` is passed. Must be one of 'Hz/m/s', 'mT/m/ms', 'T/m/s' or 'rad/ms/mm/ms'.
     """
+
+    default: ClassVar['Opts']
 
     def __init__(
         self,
@@ -121,20 +125,20 @@ class Opts:
         if B0 is None:
             B0 = Opts.default.B0  # noqa: N806
 
-        self.max_grad = max_grad
-        self.max_slew = max_slew
-        self.rise_time = rise_time
-        self.rf_dead_time = rf_dead_time
-        self.rf_ringdown_time = rf_ringdown_time
-        self.adc_dead_time = adc_dead_time
-        self.adc_raster_time = adc_raster_time
-        self.rf_raster_time = rf_raster_time
-        self.grad_raster_time = grad_raster_time
-        self.block_duration_raster = block_duration_raster
-        self.adc_samples_limit = adc_samples_limit
-        self.adc_samples_divisor = adc_samples_divisor
-        self.gamma = gamma
-        self.B0 = B0
+        self.max_grad: float = max_grad
+        self.max_slew: float = max_slew
+        self.rise_time: float | None = rise_time
+        self.rf_dead_time: float = rf_dead_time
+        self.rf_ringdown_time: float = rf_ringdown_time
+        self.adc_dead_time: float = adc_dead_time
+        self.adc_raster_time: float = adc_raster_time
+        self.rf_raster_time: float = rf_raster_time
+        self.grad_raster_time: float = grad_raster_time
+        self.block_duration_raster: float = block_duration_raster
+        self.adc_samples_limit: int = adc_samples_limit
+        self.adc_samples_divisor: int = adc_samples_divisor
+        self.gamma: float = gamma
+        self.B0: float = B0
 
     def set_as_default(self):
         Opts.default = self
@@ -162,10 +166,8 @@ class Opts:
         Print a string representation of the system limits objects.
         """
         variables = vars(self)
-        s = [f'{key}: {value}' for key, value in variables.items()]
-        s = '\n'.join(s)
-        s = 'System limits:\n' + s
-        return s
+        lines = [f'{key}: {value}' for key, value in variables.items()]
+        return 'System limits:\n' + '\n'.join(lines)
 
 
 Opts.reset_default()

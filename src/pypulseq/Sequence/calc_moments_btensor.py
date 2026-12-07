@@ -84,11 +84,11 @@ def calc_moments_btensor(
         raise ValueError('Expected 3 gradient channels from seq.get_gradients().')
 
     # Build global knot grid like MATLAB unique([breaks, t_exc, t_ref, t_echo])
-    grad_knots = []
+    grad_knots_list = []
     for g in gw_pp[:3]:
         if g is not None:
-            grad_knots.append(np.asarray(g.x, dtype=float))
-    grad_knots = np.concatenate(grad_knots) if grad_knots else np.array([], dtype=float)
+            grad_knots_list.append(np.asarray(g.x, dtype=float))
+    grad_knots = np.concatenate(grad_knots_list) if grad_knots_list else np.array([], dtype=float)
 
     t_exc = np.asarray(t_excitation, dtype=float)
     t_ref = np.asarray(t_refocusing[:n_exc], dtype=float)
@@ -128,34 +128,36 @@ def calc_moments_btensor(
 
         if calc_b:
             # q(t) = 2*pi * integral g dt (piecewise quadratic)
-            q_pp = []
+            q_pp: list[PPoly | None] = []
             for i in range(3):
-                if g_tr[i] is None:
+                g = g_tr[i]
+                if g is None:
                     q_pp.append(None)
                 else:
-                    q = g_tr[i].antiderivative()
+                    q = g.antiderivative()
                     q_pp.append(PPoly(2.0 * np.pi * q.c, q.x, extrapolate=False))
 
             # B = integral q_i * q_j dt, evaluated at TE (as in MATLAB)
             for i in range(3):
                 for j in range(3):
-                    if q_pp[i] is None or q_pp[j] is None:
+                    q_i = q_pp[i]
+                    q_j = q_pp[j]
+                    if q_i is None or q_j is None:
                         continue
-                    c = np.stack(
-                        [np.convolve(q_pp[i].c[:, k], q_pp[j].c[:, k]) for k in range(q_pp[i].c.shape[1])], axis=-1
-                    )
-                    b[r, i, j] = float(PPoly(c, q_pp[i].x, extrapolate=False).antiderivative()(te))
+                    c = np.stack([np.convolve(q_i.c[:, k], q_j.c[:, k]) for k in range(q_i.c.shape[1])], axis=-1)
+                    b[r, i, j] = float(PPoly(c, q_i.x, extrapolate=False).antiderivative()(te))
 
         # m_n = 2*pi * integral g(t) * (t - t0)^n dt, evaluated at TE (as in MATLAB)
         for n, m, calc_m in ((1, m1, calc_m1), (2, m2, calc_m2), (3, m3, calc_m3)):
             if not calc_m:
                 continue
             for i in range(3):
-                if g_tr[i] is None:
+                g = g_tr[i]
+                if g is None:
                     continue
-                t_pow = _local_power_coefs(g_tr[i].x[:-1] - t0, n)
-                c = np.stack([np.convolve(g_tr[i].c[:, k], t_pow[:, k]) for k in range(g_tr[i].c.shape[1])], axis=-1)
-                m[r, i] = 2.0 * np.pi * float(PPoly(c, g_tr[i].x, extrapolate=False).antiderivative()(te))
+                t_pow = _local_power_coefs(g.x[:-1] - t0, n)
+                c = np.stack([np.convolve(g.c[:, k], t_pow[:, k]) for k in range(g.c.shape[1])], axis=-1)
+                m[r, i] = 2.0 * np.pi * float(PPoly(c, g.x, extrapolate=False).antiderivative()(te))
 
     return b, m1, m2, m3
 
@@ -229,6 +231,8 @@ def _flip_after(pp_lin: PPoly | None, t_flip: float) -> PPoly | None:
 
     grid = _unique_sorted(np.concatenate((x, [t_flip])))
     pp2 = _fill_pp_coefs(pp_lin, grid)
+    if pp2 is None:
+        return None
 
     x2 = pp2.x
     mask = x2[:-1] >= t_flip

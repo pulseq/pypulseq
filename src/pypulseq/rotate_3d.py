@@ -1,5 +1,6 @@
 import numbers
 from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -14,8 +15,8 @@ from pypulseq.utils.tracing import trace, trace_enabled
 
 def _get_grad_abs_mag(grad: SimpleNamespace) -> float:
     if grad.type == 'trap':
-        return abs(grad.amplitude)
-    return np.max(np.abs(grad.waveform))
+        return float(abs(grad.amplitude))
+    return float(np.max(np.abs(grad.waveform)))
 
 
 def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) -> np.ndarray:
@@ -99,19 +100,21 @@ def rotate_3d(
 
     rot_mat = _rotation_to_matrix(rotation)
 
-    events = block_to_events(*args)
-    if len(events) == 1 and isinstance(events[0], (list, tuple)):
-        events = events[0]  # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...)
+    raw_events: tuple[Any, ...] = block_to_events(*args)
+    if len(raw_events) == 1 and isinstance(raw_events[0], (list, tuple)):
+        raw_events = tuple(raw_events[0])  # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...)
+    events = cast(tuple[SimpleNamespace | float | int | None, ...], raw_events)
 
     axes = ['x', 'y', 'z']
-    grads_in = {}
-    bypass = []
+    grads_in: dict[str, SimpleNamespace] = {}
+    bypass: list[SimpleNamespace] = []
     for event in events:
         if event is None:
             continue
         if isinstance(event, numbers.Real):
-            bypass.append(make_delay(event))  # block_duration of a block passed as input
+            bypass.append(make_delay(float(event)))  # block_duration of a block passed as input
             continue
+        event = cast(SimpleNamespace, event)
         if getattr(event, 'type', None) not in ('grad', 'trap'):
             bypass.append(event)
         elif event.channel not in axes:
@@ -125,9 +128,9 @@ def rotate_3d(
     fthresh = 1e-6
     thresh = fthresh * max((_get_grad_abs_mag(g) for g in grads_in.values()), default=0)
 
-    rotated_grads = []
+    rotated_grads: list[SimpleNamespace] = []
     for j, out_axis in enumerate(axes):
-        components = []
+        components: list[SimpleNamespace] = []
         for i, in_axis in enumerate(axes):
             if in_axis not in grads_in or abs(rot_mat[j, i]) < fthresh:
                 continue

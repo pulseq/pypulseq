@@ -15,7 +15,7 @@ from pypulseq.utils.tracing import trace, trace_enabled
 def make_adiabatic_pulse(
     pulse_type: str,
     adiabaticity: int = 4,
-    bandwidth: int = 40000,
+    bandwidth: float = 40000.0,
     beta: float = 800.0,
     delay: float = 0.0,
     duration: float = 10e-3,

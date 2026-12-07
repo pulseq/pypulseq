@@ -318,9 +318,9 @@ def calc_ramp(
     # MAIN FUNCTION
     # =========
     if np.all(np.where(max_grad <= 0)):
-        max_grad = [system.max_grad]
+        max_grad = np.array([system.max_grad])
     if np.all(np.where(max_slew <= 0)):
-        max_slew = [system.max_slew]
+        max_slew = np.array([system.max_slew])
 
     if oversampling:
         grad_raster = 0.5 * system.grad_raster_time
@@ -339,11 +339,11 @@ def calc_ramp(
     k0 = k0[:, 1]
     k_end = k_end[:, 0]
 
-    success = 0
+    success = False
     k_out = np.zeros((3, 0))
     use_points = 0
 
-    while success == 0 and use_points <= max_points:
+    while not success and use_points <= max_points:
         if mode == 0:
             if np.linalg.norm(g0) > max_grad or np.linalg.norm(g_end) > max_grad:
                 break

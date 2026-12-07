@@ -1,5 +1,6 @@
 import numbers
 from types import SimpleNamespace
+from typing import cast
 
 from pypulseq.block_to_events import block_to_events
 
@@ -42,11 +43,15 @@ def calc_duration(*args: SimpleNamespace | dict | float | int | None) -> float:
         if event is None:
             continue
         if isinstance(event, numbers.Real):  # block_duration field
-            assert duration <= event
-            duration = event
+            event_duration = cast(float, event)
+            assert duration <= event_duration
+            duration = event_duration
             continue
 
-        if not isinstance(event, (dict, SimpleNamespace)):
+        if isinstance(event, dict):
+            # Label dictionaries contain zero-duration label events.
+            continue
+        if not isinstance(event, SimpleNamespace):
             raise TypeError('input(s) should be of type SimpleNamespace or a dict() in case of LABELINC or LABELSET')
 
         if event.type == 'delay':

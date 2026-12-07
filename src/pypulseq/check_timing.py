@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 import numbers
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pypulseq import Sequence, eps
+from pypulseq import eps
 from pypulseq.calc_duration import calc_duration
 from pypulseq.utils.tracing import format_trace
+
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
 error_messages = {
     'RASTER': '{value*multiplier:.2f} {unit} does not align to {raster} (Nearest valid value: {value_rounded*multiplier:.0f} {unit}, error: {error*multiplier:.2f} {unit})',
@@ -75,7 +80,10 @@ def check_timing(seq: Sequence) -> tuple[bool, list[SimpleNamespace]]:
         for event, e in block.__dict__.items():
             if e is None or isinstance(e, numbers.Real):  # Special handling for block_duration
                 continue
-            elif not isinstance(e, (dict, SimpleNamespace)):
+            if isinstance(e, dict):
+                # Label dictionaries do not affect timing.
+                continue
+            if not isinstance(e, SimpleNamespace):
                 raise ValueError('Wrong data type of variable arguments, list[SimpleNamespace] expected.')
 
             if isinstance(e, list) and len(e) > 1:
@@ -262,7 +270,7 @@ def print_error_report(
             current_block = e.block
             trace = seq.block_trace.get(current_block, None)
 
-            if hasattr(trace, 'block'):
+            if trace is not None and hasattr(trace, 'block'):
                 print(
                     ('\x1b[38;5;8m' if colored else '')
                     + 'Block created here:\n'
@@ -284,7 +292,7 @@ def print_error_report(
             + ('\x1b[0m' if colored else '')
         )
 
-        if hasattr(trace, e.event) and e.event != 'block':
+        if trace is not None and hasattr(trace, e.event) and e.event != 'block':
             print(
                 ('\x1b[38;5;8m' if colored else '')
                 + f'  `{e.event}` created here:\n'

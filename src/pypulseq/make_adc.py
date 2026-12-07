@@ -184,7 +184,7 @@ def calc_adc_segments(
     # Siemens: Number of Samples should be divisible by a divisor
     gcd_adcdiv = gcd(min_samples_segment, system.adc_samples_divisor)
     if gcd_adcdiv != system.adc_samples_divisor:
-        min_samples_segment *= system.adc_samples_divisor / gcd_adcdiv
+        min_samples_segment *= system.adc_samples_divisor // gcd_adcdiv
 
     # Get segment multiplier
     if mode == 'shorten':

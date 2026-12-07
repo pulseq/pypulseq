@@ -1,15 +1,13 @@
-from types import SimpleNamespace
-
-try:
-    from typing import Self
-except ImportError:
-    from typing import TypeVar
-
-    Self = TypeVar('Self', bound='EventLibrary')
+from __future__ import annotations
 
 import math
+from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
+
+EventData = np.ndarray | tuple[Any, ...] | list[Any]
+EventKey = bytes | tuple[Any, ...]
 
 
 class EventLibrary:
@@ -36,10 +34,10 @@ class EventLibrary:
         Key-value pairs of data values and corresponding event keys.
     """
 
-    def __init__(self, numpy_data=False):
-        self.data = {}
-        self.type = {}
-        self.keymap = {}
+    def __init__(self, numpy_data: bool = False):
+        self.data: dict[int, EventData] = {}
+        self.type: dict[int, str] = {}
+        self.keymap: dict[EventKey, int] = {}
         self.next_free_ID = 1
         self.numpy_data = numpy_data
 
@@ -49,7 +47,12 @@ class EventLibrary:
         s += '\ntype: ' + str(len(self.type))
         return s
 
-    def find(self, new_data: np.ndarray) -> tuple[int, bool]:
+    def _key(self, data: EventData) -> EventKey:
+        if self.numpy_data:
+            return np.asarray(data).tobytes()
+        return tuple(data)
+
+    def find(self, new_data: EventData) -> tuple[int, bool]:
         """
         Finds data `new_data` in event library.
 
@@ -65,6 +68,7 @@ class EventLibrary:
         found : bool
             If `new_data` was found in the event library or not.
         """
+        key: EventKey
         if self.numpy_data:
             new_data = np.asarray(new_data)
             key = new_data.tobytes()
@@ -80,7 +84,7 @@ class EventLibrary:
 
         return key_id, found
 
-    def find_or_insert(self, new_data: np.ndarray, data_type: str = '') -> tuple[int, bool]:
+    def find_or_insert(self, new_data: EventData, data_type: str = '') -> tuple[int, bool]:
         """
         Lookup a data structure in the given library and return the index of the data in the library. If the data does
         not exist in the library it is inserted right away. The data is a 1xN array with event-specific data.
@@ -101,6 +105,7 @@ class EventLibrary:
         found : bool
             If `new_data` was found in the event library or not.
         """
+        key: EventKey
         if self.numpy_data:
             new_data = np.asarray(new_data)
             new_data.flags.writeable = False
@@ -126,7 +131,7 @@ class EventLibrary:
 
         return key_id, found
 
-    def insert(self, key_id: int, new_data: np.ndarray | list, data_type: str = '') -> int:
+    def insert(self, key_id: int, new_data: EventData, data_type: str = '') -> int:
         """
         Add event to library.
 
@@ -152,6 +157,7 @@ class EventLibrary:
         if key_id == 0:
             key_id = self.next_free_ID
 
+        key: EventKey
         if self.numpy_data:
             new_data = np.asarray(new_data)
             new_data.flags.writeable = False
@@ -211,8 +217,8 @@ class EventLibrary:
     def update(
         self,
         key_id: int,
-        old_data: np.ndarray | None,  # noqa: ARG002
-        new_data: np.ndarray,
+        old_data: EventData | None,  # noqa: ARG002
+        new_data: EventData,
         data_type: str = '',
     ):
         """
@@ -223,16 +229,18 @@ class EventLibrary:
         new_data : numpy.ndarray
         data_type : str, default=str()
         """
-        if key_id in self.data and self.data[key_id] in self.keymap:
-            del self.keymap[self.data[key_id]]
+        if key_id in self.data:
+            old_key = self._key(self.data[key_id])
+            if old_key in self.keymap:
+                del self.keymap[old_key]
 
         self.insert(key_id, new_data, data_type)
 
     def update_data(
         self,
         key_id: int,
-        old_data: np.ndarray,
-        new_data: np.ndarray,
+        old_data: EventData,
+        new_data: EventData,
         data_type: str = '',
     ):
         """
@@ -245,7 +253,7 @@ class EventLibrary:
         """
         self.update(key_id, old_data, new_data, data_type)
 
-    def remove_duplicates(self, digits: int | tuple[int]) -> tuple[Self, dict]:
+    def remove_duplicates(self, digits: int | tuple[int, ...]) -> tuple[EventLibrary, dict[int, int]]:
         """
         Remove duplicate events from this event library by rounding the data
         according to the significant `digits` specification, and then removing
@@ -271,7 +279,7 @@ class EventLibrary:
             in the new library.
         """
 
-        def round_data(data: tuple[float], digits: tuple[int]) -> tuple[float]:
+        def round_data(data: tuple[float, ...], digits: tuple[int, ...]) -> tuple[float, ...]:
             """
             Round the data tuple to a specified number of significant digits,
             specified by `digits`. Rounding behavior is similar to the {.Ng}
@@ -294,10 +302,13 @@ class EventLibrary:
             return result
 
         # Round library data based on `digits` specification
+        rounded_data: dict[int, EventData]
         if self.numpy_data:
-            rounded_data = {x: round_data_numpy(self.data[x], digits) for x in self.data}
+            rounded_data = {x: round_data_numpy(cast(np.ndarray, self.data[x]), cast(int, digits)) for x in self.data}
         else:
-            rounded_data = {x: round_data(self.data[x], digits) for x in self.data}
+            rounded_data = {
+                x: round_data(cast(tuple[float, ...], self.data[x]), cast(tuple[int, ...], digits)) for x in self.data
+            }
 
         # Initialize filtered library
         new_library = EventLibrary(numpy_data=self.numpy_data)
@@ -305,7 +316,7 @@ class EventLibrary:
         # Initialize ID mapping. Always include 0:0 to allow the mapping dict
         # to be used for mapping block_events (which can contain 0, i.e. no
         # event)
-        mapping = {0: 0}
+        mapping: dict[int, int] = {0: 0}
 
         # Recreate library using rounded values
         for k, v in sorted(rounded_data.items()):
