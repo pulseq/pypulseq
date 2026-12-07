@@ -47,7 +47,6 @@ repos:
         additional_dependencies:
           - numpy
           - types-requests
-          - typing-extensions
           - matplotlib
           - scipy-stubs
 
