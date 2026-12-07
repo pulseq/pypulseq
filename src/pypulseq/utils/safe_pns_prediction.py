@@ -370,8 +370,8 @@ def safe_plot(pns, dt=None, envelope=True, envelope_points=500):
 
     plt.plot(t, pns[:, 0], 'r-', t, pns[:, 1], 'g-', t, pns[:, 2], 'b-', t, pnsnorm, 'k-')
 
-    plt.ylim([0, 120])
-    plt.xlim([min(t), max(t)])
+    plt.ylim(0, 120)
+    plt.xlim(min(t), max(t))
 
     plt.title(f'Predicted PNS ({max(pnsnorm):0.0f}%)')
 

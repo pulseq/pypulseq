@@ -136,7 +136,7 @@ def calc_ramp(
 
             return success, k_out_left
 
-        k_left = np.zeros(3)
+        k_left: np.ndarray = np.zeros(3)
 
         dk = (k_end - k0) / (use_points + 1)
         kopt = k0 + dk
@@ -264,7 +264,7 @@ def calc_ramp(
 
             return success, k_out_right
 
-        k_right = np.zeros(3)
+        k_right: np.ndarray = np.zeros(3)
 
         dk = (k0 - k_end) / (use_points + 1)
         kopt = k_end + dk

@@ -149,7 +149,7 @@ ignore-words-list = 'te,fo,nd,maked,datas,iten,itel,tread,Reson,Ser'
 [tool.mypy]
 python_version = "3.10"
 warn_return_any = false
-check_untyped_defs = false
+check_untyped_defs = true
 warn_no_return = false
 warn_unreachable = false
 exclude = ["examples", "doc"]

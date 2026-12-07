@@ -9,6 +9,7 @@ from typing import Literal
 
 import matplotlib as mpl
 import numpy as np
+from cycler import cycler
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 
@@ -268,7 +269,7 @@ class SeqPlot:
         # Try finding corresponding block; if it fails (click outside sequence/time range) handle gracefully
         try:
             block_index = self.seq.find_block_by_time(seq_time)
-            rb = self.seq.get_raw_block_content_IDs(block_index)
+            rb = self.seq.get_raw_block_content_IDs(block_index) if block_index is not None else None
         except Exception:
             block_index = None
             rb = None
@@ -284,11 +285,11 @@ class SeqPlot:
             if val is not None:
                 try:
                     if field[0] == 'a':
-                        name = self.seq.adc_id2name_map[val]
+                        name = getattr(self.seq, 'adc_id2name_map', {})[val]
                     elif field[0] == 'r':
-                        name = self.seq.rf_id2name_map[val]
+                        name = getattr(self.seq, 'rf_id2name_map', {})[val]
                     else:
-                        name = self.seq.grad_id2name_map[val]
+                        name = getattr(self.seq, 'grad_id2name_map', {})[val]
 
                     lines_txt.append(f"blk: {display_blk} {field}_id: {val} '{name}'")
                 except Exception:
@@ -461,8 +462,7 @@ def _seq_plot(
     if len(label_idx_to_plot) != 0:
         p = parula.main(len(label_idx_to_plot) + 1)
         label_colors_to_plot = p(np.arange(len(label_idx_to_plot)))
-        cycler = mpl.cycler(color=label_colors_to_plot)
-        sp11.set_prop_cycle(cycler)
+        sp11.set_prop_cycle(cycler(color=label_colors_to_plot))
 
     # Block timings
     block_edges = np.cumsum([0] + [x[1] for x in sorted(seq.block_durations.items())])
@@ -528,11 +528,11 @@ def _seq_plot(
                     t = t0 + adc.delay + (adc.num_samples - 1) / 2 * adc.dwell
                     _t = [t_factor * t] * len(lbl_vals)
                     # Plot each label individually to retrieve each corresponding Line2D object
-                    p = itertools.chain.from_iterable(
+                    label_lines = itertools.chain.from_iterable(
                         [sp11.plot(__t, _lbl_vals, '.') for __t, _lbl_vals in zip(_t, lbl_vals, strict=True)]
                     )
                     if len(label_legend_to_plot) != 0:
-                        sp11.legend(list(p), label_legend_to_plot, loc='upper left')
+                        sp11.legend(list(label_lines), label_legend_to_plot, loc='upper left')
                         label_legend_to_plot = []
 
             if getattr(block, 'rf', None) is not None:  # RF
@@ -650,8 +650,8 @@ def _seq_plot(
 
             grads = get_block_gradients(block, seq.system)  # Gradients in the physical (rotated) frame
             for x in range(3):  # Gradients
-                if grads[x] is not None:
-                    grad = grads[x]
+                grad = grads[x]
+                if grad is not None:
                     if grad.type == 'grad':
                         # We extend the shape by adding the first and the last points in an effort of making the
                         # display a bit less confusing...
