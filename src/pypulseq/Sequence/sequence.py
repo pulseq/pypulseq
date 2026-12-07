@@ -27,6 +27,7 @@ from pypulseq.opts import Opts
 from pypulseq.Sequence import block
 from pypulseq.Sequence.block import get_block_gradients
 from pypulseq.Sequence.calc_grad_spectrum import calculate_gradient_spectrum
+from pypulseq.Sequence.calc_moments_btensor import calc_moments_btensor
 from pypulseq.Sequence.calc_pns import calc_pns
 from pypulseq.Sequence.calculate_kspace import calculate_kspace as ext_calculate_kspace
 from pypulseq.Sequence.ext_test_report import ext_test_report, ext_test_report_data
@@ -37,6 +38,7 @@ from pypulseq.Sequence.write_seq import write_v141 as write_seq_v141
 from pypulseq.utils.cumsum import cumsum
 from pypulseq.utils.paper_plot import paper_plot as ext_paper_plot
 from pypulseq.utils.seq_plot import SeqPlot
+from pypulseq.utils.seq_sound import seq_sound
 from pypulseq.utils.tracing import format_trace, trace, trace_enabled
 
 major, minor, revision = __version__.split('.')[:3]
@@ -287,6 +289,54 @@ class Sequence:
             use_derivative=use_derivative,
             acoustic_resonances=acoustic_resonances,
         )
+
+    def calc_moments_btensor(
+        self,
+        calc_b: bool = True,
+        calc_m1: bool = False,
+        calc_m2: bool = False,
+        calc_m3: bool = False,
+        n_dummy: int = 0,
+    ):
+        """
+        B-tensor calculator.
+
+        Parameters
+        ----------
+        calc_b : bool, default=True
+            Toggle B-Tensor calculation.
+        calc_m1 : bool, default=False
+            Toggle first-order gradient moment calculation.
+        calc_m2 : bool, default=False
+            Toggle second-order gradient moment calculation.
+        calc_m3 : bool, default=False
+            Toggle third-order gradient moment calculation.
+        n_dummy : int, default=0
+            Number of dummy scans to be skipped for the calculation.
+
+        Returns
+        -------
+        b : np.ndarray
+            The B-tensor for each of the R sequence repetitions.
+            It is shaped (R, 3, 3).
+        m1 : np.ndarray
+            First-order gradient moment along (x, y, z) for each of
+            the R sequence repetitions. It is shaped (R, 3).
+        m2 : np.ndarray
+            Second-order gradient moment along (x, y, z) for each of
+            the R sequence repetitions. It is shaped (R, 3).
+        m3 : np.ndarray
+            Third-order gradient moment along (x, y, z) for each of
+            the R sequence repetitions. It is shaped (R, 3).
+
+        Notes
+        -----
+        - Uses 2*pi scaling like MATLAB (phase/radians convention).
+        - Assumes one excitation defines each repetition/TR segment.
+        - TE per repetition is computed as t_echo = 2*t_refocusing - t_excitation
+          (same limitation as MATLAB: not correct for more complex refocusing schemes).
+        """
+        return calc_moments_btensor(self, calc_b, calc_m1, calc_m2, calc_m3, n_dummy)
 
     def calculate_kspace(
         self,
@@ -928,6 +978,45 @@ class Sequence:
 
             gw_pp.append(PPoly(np.stack((np.diff(gw[1]) / np.diff(gw[0]), gw[1][:-1])), gw[0], extrapolate=True))
         return gw_pp
+
+    def sound(
+        self,
+        time_range: tuple[float, float] = (0.0, np.inf),
+        channel_weights: tuple[float, float, float] = (1.0, 1.0, 1.0),
+        sample_rate: int = 44100,
+        only_produce_sound_data: bool = False,
+    ) -> np.ndarray:
+        """
+        Play out the sequence through the system speaker and return the sound data.
+
+        The stereo sound data is produced from the gradient waveforms: the X gradient is mapped to the left channel,
+        the Y gradient to the right channel and the Z gradient is split equally between both channels. The result
+        is Gauss-filtered to reduce high-frequency ringing and normalized to a peak amplitude of 0.95.
+        See `pypulseq.utils.seq_sound.seq_sound()` for details.
+
+        Parameters
+        ----------
+        time_range : tuple[float, float], default=(0.0, np.inf)
+            Start and end time in seconds of the part of the sequence to be played.
+            Default is 0 to infinity (entire sequence).
+        channel_weights : tuple[float, float, float], default=(1.0, 1.0, 1.0)
+            Weights applied to the X, Y and Z gradient waveforms before they are mixed into the sound data.
+        sample_rate : int, default=44100
+            Sampling rate of the audio waveform in Hz.
+        only_produce_sound_data : bool, default=False
+            If True, skip the playback and only return the sound data.
+
+        Returns
+        -------
+        sound_data : np.ndarray
+            Sound data of shape (2, N) with rows (left, right) sampled at `sample_rate`, normalized to [-0.95, 0.95].
+
+        Raises
+        ------
+        RuntimeError
+            If `only_produce_sound_data` is False and the optional `sounddevice` package is not installed.
+        """
+        return seq_sound(self, time_range, channel_weights, sample_rate, only_produce_sound_data)
 
     def install(self, target: str | None = None, clear_cache: bool = False, **kwargs: Any) -> None:
         """Install a sequence to a target scanner.
