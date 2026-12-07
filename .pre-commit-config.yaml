@@ -48,7 +48,6 @@ repos:
           - numpy
           - types-requests
           - typing-extensions
-          - pytest
           - matplotlib
           - scipy-stubs
 

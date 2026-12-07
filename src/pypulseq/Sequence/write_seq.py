@@ -302,6 +302,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
 
         return md5
 
+    return None
+
 
 def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
     """
@@ -573,3 +575,5 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write(f'Hash {md5}\n')
 
         return md5
+
+    return None
