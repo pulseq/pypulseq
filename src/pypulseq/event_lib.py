@@ -220,7 +220,7 @@ class EventLibrary:
         old_data: EventData | None,  # noqa: ARG002
         new_data: EventData,
         data_type: str = '',
-    ):
+    ) -> None:
         """
         Parameters
         ----------
@@ -239,10 +239,10 @@ class EventLibrary:
     def update_data(
         self,
         key_id: int,
-        old_data: EventData,
+        old_data: EventData | None,
         new_data: EventData,
         data_type: str = '',
-    ):
+    ) -> None:
         """
         Parameters
         ----------

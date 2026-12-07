@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import hashlib
 import numbers
 from pathlib import Path
+from typing import TYPE_CHECKING
 from warnings import warn
 
 import numpy as np
@@ -8,10 +11,13 @@ import numpy as np
 from pypulseq import __version__
 from pypulseq.supported_labels_rf_use import get_supported_labels, get_supported_rf_uses
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 version_major, version_minor, version_revision = __version__.split('.')[:3]
 
 
-def write(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
+def write(self: Sequence, file_name: str | Path, create_signature: bool, remove_duplicates: bool = True) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 
@@ -235,8 +241,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             id_format_str = '{:.0f} {:.0f} {:.0f} {:.0f} {}\n'
 
             for k in self.soft_delay_library.data:
-                data = self.soft_delay_library.data[k]
-                s = id_format_str.format(k, data[0], np.round(data[1] * 1e6), data[2], data[3])
+                delay_data = self.soft_delay_library.data[k]
+                s = id_format_str.format(k, delay_data[0], np.round(delay_data[1] * 1e6), delay_data[2], delay_data[3])
                 output_file.write(s)
             output_file.write('\n')
 
@@ -248,8 +254,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write(f'extension RF_SHIMS {tid}\n')
 
             for k in self.rf_shim_library.data:
-                data = self.rf_shim_library.data[k]
-                s = f'{k:.0f} {len(data) // 2:.0f}' + ''.join(f' {d:g}' for d in data) + '\n'
+                shim_data = self.rf_shim_library.data[k]
+                s = f'{k:.0f} {len(shim_data) // 2:.0f}' + ''.join(f' {d:g}' for d in shim_data) + '\n'
                 output_file.write(s)
             output_file.write('\n')
 
@@ -305,7 +311,9 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
     return None
 
 
-def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
+def write_v141(
+    self: Sequence, file_name: str | Path, create_signature: bool, remove_duplicates: bool = True
+) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 

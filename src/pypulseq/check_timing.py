@@ -29,7 +29,7 @@ error_messages = {
 def check_timing(seq: Sequence) -> tuple[bool, list[SimpleNamespace]]:
     error_report: list[SimpleNamespace] = []
 
-    def div_check(a: float, b: float, event: str, field: str, raster: str):
+    def div_check(a: float, b: float, event: str, field: str, raster: str) -> None:
         """
         Checks whether `a` can be divided by `b` to an accuracy of 1e-9.
         """

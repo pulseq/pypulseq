@@ -157,6 +157,7 @@ enable_error_code = ["ignore-without-code", "truthy-bool"]
 warn_unused_ignores = true
 strict_equality = true
 warn_redundant_casts = true
+disallow_incomplete_defs = true
 
 [[tool.mypy.overrides]]
 module = ["sigpy", "sigpy.*", "sounddevice", "mplcursors"]

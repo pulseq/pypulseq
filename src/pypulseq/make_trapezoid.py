@@ -10,7 +10,9 @@ from pypulseq.opts import Opts
 from pypulseq.utils.tracing import trace, trace_enabled
 
 
-def calculate_shortest_params_for_area(area: float, max_slew: float, max_grad: float, grad_raster_time: float):
+def calculate_shortest_params_for_area(
+    area: float, max_slew: float, max_grad: float, grad_raster_time: float
+) -> tuple[float, float, float, float]:
     """Calculate the shortest possible rise_time, flat_time, and fall_time for a given area."""
 
     # Calculate initial rise time constrained by max slew rate
@@ -35,7 +37,7 @@ def calculate_shortest_params_for_area(area: float, max_slew: float, max_grad: f
     return amplitude, rise_time, flat_time, fall_time
 
 
-def calculate_shortest_rise_time(amplitude: float, max_slew: float, grad_raster_time: float):
+def calculate_shortest_rise_time(amplitude: float, max_slew: float, grad_raster_time: float) -> float:
     """Calculate the shortest possible rise / fall time for a given amplitude and slew rate."""
 
     return math.ceil(max(abs(amplitude) / max_slew, grad_raster_time) / grad_raster_time) * grad_raster_time

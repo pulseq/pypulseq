@@ -317,7 +317,7 @@ def make_adiabatic_pulse(
 """
 
 
-def _bir4(n: int, beta: float, kappa: float, theta: float, dw0: np.ndarray):
+def _bir4(n: int, beta: float, kappa: float, theta: float, dw0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     r"""Design a BIR-4 adiabatic pulse.
 
     BIR-4 is equivalent to two BIR-1 pulses back-to-back.
@@ -364,7 +364,7 @@ def _bir4(n: int, beta: float, kappa: float, theta: float, dw0: np.ndarray):
     return a, om
 
 
-def _hypsec(n: int = 512, beta: float = 800.0, mu: float = 4.9, dur: float = 0.012):
+def _hypsec(n: int = 512, beta: float = 800.0, mu: float = 4.9, dur: float = 0.012) -> tuple[np.ndarray, np.ndarray]:
     r"""Design a hyperbolic secant adiabatic pulse.
 
     mu * beta becomes the amplitude of the frequency sweep
@@ -396,7 +396,7 @@ def _hypsec(n: int = 512, beta: float = 800.0, mu: float = 4.9, dur: float = 0.0
     return a, om
 
 
-def _wurst(n: int = 512, n_fac: int = 40, bw: float = 40e3, dur: float = 2e-3):
+def _wurst(n: int = 512, n_fac: int = 40, bw: float = 40e3, dur: float = 2e-3) -> tuple[np.ndarray, np.ndarray]:
     r"""Design a WURST (wideband, uniform rate, smooth truncation) adiabatic
      inversion pulse
 
@@ -437,7 +437,7 @@ def _goia_wurst(
     m_grad: int = 4,
     b1_max: float = 817,
     bw: float = 20000,
-):
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     r"""Design a GOIA (gradient offset independent adiabaticity) WURST
      inversion pulse
 
@@ -483,7 +483,7 @@ def _bloch_siegert_fm(
     b1p: float = 20.0,
     k: float = 42.0,
     gamma: float | None = None,
-):
+) -> np.ndarray:
     r"""
     U-shaped FM waveform for adiabatic Bloch-Siegert :math:`B_1^{+}` mapping
     and spatial encoding.

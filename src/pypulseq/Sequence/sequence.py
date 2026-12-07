@@ -298,7 +298,7 @@ class Sequence:
         calc_m2: bool = False,
         calc_m3: bool = False,
         n_dummy: int = 0,
-    ):
+    ) -> tuple[np.ndarray, ...]:
         """
         B-tensor calculator.
 
@@ -1186,7 +1186,7 @@ class Sequence:
         gy_color: str = 'red',
         gz_color: tuple[float, float, float] = (0, 0.5, 0.3),
         rf_plot: Literal['abs', 'real', 'imag'] = 'abs',
-    ):
+    ) -> None:
         """
         Plot sequence using paper-style formatting (minimalist, high-contrast layout).
 
@@ -1220,7 +1220,7 @@ class Sequence:
         label: str = '',
         show_blocks: bool = False,
         save: bool = False,
-        time_range=(0, np.inf),
+        time_range: tuple[float, float] = (0, np.inf),
         time_disp: str = 's',
         grad_disp: str = 'kHz/m',
         plot_now: bool = True,

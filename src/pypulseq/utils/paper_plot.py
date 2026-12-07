@@ -1,13 +1,18 @@
-from typing import Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 
 from pypulseq import eps
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 
 def paper_plot(
-    seq,
+    seq: Sequence,
     time_range: tuple[float, float] = (0, np.inf),
     line_width: float = 1.2,
     axes_color: tuple[float, float, float] = (0.5, 0.5, 0.5),
@@ -16,7 +21,7 @@ def paper_plot(
     gy_color: str = 'red',
     gz_color: tuple[float, float, float] = (0, 0.5, 0.3),
     rf_plot: Literal['abs', 'real', 'imag'] = 'abs',
-):
+) -> None:
     """
     Plot sequence using paper-style formatting (minimalist, high-contrast layout).
 

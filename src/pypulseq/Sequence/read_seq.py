@@ -1,14 +1,19 @@
+from __future__ import annotations
+
 import re
 import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TextIO
 
 import numpy as np
 
 from pypulseq.calc_duration import calc_duration
 from pypulseq.calc_rf_center import calc_rf_center
 from pypulseq.compress_shape import compress_shape
+
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 from pypulseq.decompress_shape import decompress_shape
 from pypulseq.event_lib import EventLibrary
 from pypulseq.supported_labels_rf_use import get_supported_labels
@@ -17,7 +22,7 @@ LineOrEof = str | Literal[-1]
 DefinitionValue = str | float | np.ndarray
 
 
-def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
+def read(self: Sequence, path: str, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
     """
     Load sequence from file - read the given filename and load sequence data into sequence object.
 
@@ -81,28 +86,28 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
 
             # Gradient raster time
             if 'GradientRasterTime' in self.definitions:
-                self.grad_raster_time = self.definitions['GradientRasterTime']
+                self.grad_raster_time = float(self.definitions['GradientRasterTime'])
 
             # Radio frequency raster time
             if 'RadiofrequencyRasterTime' in self.definitions:
-                self.rf_raster_time = self.definitions['RadiofrequencyRasterTime']
+                self.rf_raster_time = float(self.definitions['RadiofrequencyRasterTime'])
 
             # ADC raster time
             if 'AdcRasterTime' in self.definitions:
-                self.adc_raster_time = self.definitions['AdcRasterTime']
+                self.adc_raster_time = float(self.definitions['AdcRasterTime'])
 
             # Block duration raster
             if 'BlockDurationRaster' in self.definitions:
-                self.block_duration_raster = self.definitions['BlockDurationRaster']
+                self.block_duration_raster = float(self.definitions['BlockDurationRaster'])
             else:
                 warnings.warn(f'No BlockDurationRaster found in file. Using default of {self.block_duration_raster}.')
 
         elif section == '[SIGNATURE]':
             temp_sign_defs = __read_definitions(input_file)
             if 'Type' in temp_sign_defs:
-                self.signature_type = temp_sign_defs['Type']
+                self.signature_type = str(temp_sign_defs['Type'])
             if 'Hash' in temp_sign_defs:
-                self.signature_value = temp_sign_defs['Hash']
+                self.signature_value = str(temp_sign_defs['Hash'])
                 self.signature_file = 'text'
         elif section == '[VERSION]':
             file_version_major, file_version_minor, file_version_revision = __read_version(input_file)
@@ -483,7 +488,7 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
         self.remove_duplicates(in_place=True)
 
 
-def __read_definitions(input_file) -> dict[str, DefinitionValue]:
+def __read_definitions(input_file: TextIO) -> dict[str, DefinitionValue]:
     """
     Read the [DEFINITIONS] section of a sequence fil and return a map of key/value entries.
 
@@ -517,7 +522,7 @@ def __read_definitions(input_file) -> dict[str, DefinitionValue]:
     return definitions
 
 
-def __read_version(input_file) -> tuple[int, int, int]:
+def __read_version(input_file: TextIO) -> tuple[int, int, int]:
     """
      Read the [VERSION] section of a sequence file.
 
@@ -551,7 +556,7 @@ def __read_version(input_file) -> tuple[int, int, int]:
 
 
 def __read_blocks(
-    input_file, block_duration_raster: float, version_combined: int
+    input_file: TextIO, block_duration_raster: float, version_combined: int
 ) -> tuple[dict[int, np.ndarray], dict[int, float], dict[int, int]]:
     """
     Read the [BLOCKS] section of a sequence file and return the event table.
@@ -596,7 +601,7 @@ def __read_blocks(
 
 
 def __read_events(
-    input_file,
+    input_file: TextIO,
     scale: tuple[float, ...] | None = None,
     event_type: str = '',
     event_library: EventLibrary | None = None,
@@ -667,7 +672,7 @@ def __read_events(
     return event_library
 
 
-def __read_and_parse_events(input_file, *args: Callable, preproc: Callable | None = None) -> EventLibrary:
+def __read_and_parse_events(input_file: TextIO, *args: Callable, preproc: Callable | None = None) -> EventLibrary:
     """
     Read an event section of a sequence file and return a library of events.
 
@@ -709,7 +714,7 @@ def __read_and_parse_events(input_file, *args: Callable, preproc: Callable | Non
     return event_library
 
 
-def __read_shapes(input_file, force_convert_uncompressed: bool) -> EventLibrary:
+def __read_shapes(input_file: TextIO, force_convert_uncompressed: bool) -> EventLibrary:
     """
     Read the [SHAPES] section of a sequence file and return a library of shapes.
 
@@ -763,7 +768,7 @@ def __read_shapes(input_file, force_convert_uncompressed: bool) -> EventLibrary:
     return shape_library
 
 
-def __skip_comments(input_file, stop_before_section: bool = False) -> LineOrEof:
+def __skip_comments(input_file: TextIO, stop_before_section: bool = False) -> LineOrEof:
     """
     Read lines of skipping blank lines and comments and return the next non-comment line.
 
@@ -796,7 +801,7 @@ def __skip_comments(input_file, stop_before_section: bool = False) -> LineOrEof:
     return next_line
 
 
-def __strip_line(input_file) -> LineOrEof:
+def __strip_line(input_file: TextIO) -> LineOrEof:
     """
     Removes spaces and newline whitespaces.
 
@@ -814,7 +819,7 @@ def __strip_line(input_file) -> LineOrEof:
     return line.strip() if line != '' else -1
 
 
-def __read_format(input_file, scale: tuple[float, ...] | None) -> tuple[LineOrEof, np.ndarray, list[str]]:
+def __read_format(input_file: TextIO, scale: tuple[float, ...] | None) -> tuple[LineOrEof, np.ndarray, list[str]]:
     """
     Generate a format specifier list based on the scale vector.
 
@@ -854,7 +859,7 @@ def __read_format(input_file, scale: tuple[float, ...] | None) -> tuple[LineOrEo
     return line, scale_array, format_spec
 
 
-def __fromstring(line, format_spec: list) -> list:
+def __fromstring(line: str, format_spec: list) -> list:
     """
     Parse a line of text using a dynamic format specification.
 
@@ -876,7 +881,7 @@ def __fromstring(line, format_spec: list) -> list:
         raise ValueError('Mismatch between number of tokens and format spec')
 
     format_spec = ['%f', *format_spec]
-    data = []
+    data: list[float | str] = []
 
     for i, fmt in enumerate(format_spec):
         if fmt == '%f':

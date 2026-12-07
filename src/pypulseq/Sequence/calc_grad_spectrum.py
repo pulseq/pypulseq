@@ -1,10 +1,17 @@
+from __future__ import annotations
+
+import typing
+
 import numpy as np
 from matplotlib import pyplot as plt
 from scipy.signal import spectrogram
 
+if typing.TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 
 def calculate_gradient_spectrum(
-    obj,
+    obj: Sequence,
     max_frequency: float = 2000.0,
     window_width: float = 0.05,
     frequency_oversampling: float = 3.0,
@@ -87,8 +94,9 @@ def calculate_gradient_spectrum(
     # Sample gradients
     gw = np.zeros((ng, t.shape[0]))
     for i in range(ng):
-        if gw_pp[i] is not None:
-            gw[i] = gw_pp[i](t)
+        g = gw_pp[i]
+        if g is not None:
+            gw[i] = g(t)
 
     if use_derivative:
         gw = np.diff(gw, axis=1)

@@ -1,12 +1,17 @@
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from pypulseq import eps
 from pypulseq.convert import convert
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
-def ext_test_report_data(self) -> dict[str, Any]:
+
+def ext_test_report_data(self: Sequence) -> dict[str, Any]:
     """
     Analyze the sequence and return statistics as a dictionary.
 
@@ -347,7 +352,7 @@ def ext_test_report_str(data: dict[str, Any]) -> str:
     return report
 
 
-def ext_test_report(self) -> str:
+def ext_test_report(self: Sequence) -> str:
     """
     Analyze the sequence and return a text report.
 
