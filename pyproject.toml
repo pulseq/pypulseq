@@ -153,8 +153,10 @@ check_untyped_defs = true
 warn_no_return = true
 warn_unreachable = true
 exclude = ["examples", "doc"]
-enable_error_code = ["ignore-without-code"]
+enable_error_code = ["ignore-without-code", "truthy-bool"]
 warn_unused_ignores = true
+strict_equality = true
+warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
 module = ["sigpy", "sigpy.*", "sounddevice", "mplcursors"]
