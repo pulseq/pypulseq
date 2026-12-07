@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numbers
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pypulseq import eps
 from pypulseq.calc_duration import calc_duration
@@ -242,7 +242,7 @@ def format_string(template: str, **kwargs: Any) -> str:
     str
         Formatted string.
     """
-    return eval(f'f"""{template}"""', kwargs)
+    return cast(str, eval(f'f"""{template}"""', kwargs))
 
 
 def indent_string(x: str, n: int = 2) -> str:

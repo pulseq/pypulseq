@@ -33,6 +33,6 @@ def points_to_waveform(amplitudes: np.ndarray, grad_raster_time: float, times: n
         )
         * grad_raster_time
     )
-    waveform = np.interp(x=grd + grad_raster_time / 2, xp=times, fp=amplitudes)
+    waveform: np.ndarray = np.interp(x=grd + grad_raster_time / 2, xp=times, fp=amplitudes)
 
     return waveform

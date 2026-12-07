@@ -22,7 +22,7 @@ def _get_grad_abs_mag(grad: SimpleNamespace) -> float:
 def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) -> np.ndarray:
     """Convert the supported rotation representations to a 3x3 rotation matrix."""
     if isinstance(rotation, Rotation):
-        return rotation.as_matrix()
+        return np.asarray(rotation.as_matrix())
 
     rotation = np.asarray(rotation, dtype=float)
     if rotation.shape == (3, 3):
@@ -31,7 +31,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
     values = rotation.ravel()
     if values.size == 4:
         # Unit quaternion with the scalar component first [w, x, y, z]
-        return Rotation.from_quat(values, scalar_first=True).as_matrix()
+        return np.asarray(Rotation.from_quat(values, scalar_first=True).as_matrix())
 
     if values.size in (1, 2):
         phi = values[0]
@@ -43,7 +43,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
             if not -np.pi <= theta <= np.pi:
                 raise ValueError(f'Rotation angle theta ({theta:.2f}) is invalid. Must be within [-pi, pi] radians.')
             rot = rot * Rotation.from_euler('y', theta)
-        return rot.as_matrix()
+        return np.asarray(rot.as_matrix())
 
     raise ValueError(
         'The parameter `rotation` must be a 3x3 rotation matrix, a unit quaternion [w, x, y, z], '

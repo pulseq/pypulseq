@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 import math
 import numbers
 import warnings
 from types import SimpleNamespace
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -15,8 +17,11 @@ from pypulseq.Sequence.ext_grad_check import ext_grad_check
 from pypulseq.supported_labels_rf_use import get_supported_labels
 from pypulseq.utils.tracing import trace_enabled
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
-def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
+
+def set_block(self: Sequence, block_index: int, *args: SimpleNamespace | float) -> None:
     """
     Replace block at index with new block provided as block structure, add sequence block, or create a new block
     from events and store at position specified by index. The block or events are provided in uncompressed form and
@@ -269,7 +274,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
     self.block_durations[block_index] = float(duration)
 
 
-def get_raw_block_content_IDs(self, block_index: int) -> SimpleNamespace:  # noqa: N802
+def get_raw_block_content_IDs(self: Sequence, block_index: int) -> SimpleNamespace:  # noqa: N802
     """
     Returns PyPulseq block content IDs at `block_index` position in `self.block_events`.
 
@@ -314,7 +319,7 @@ def get_raw_block_content_IDs(self, block_index: int) -> SimpleNamespace:  # noq
     return raw_block
 
 
-def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:  # noqa: N803
+def get_block(self: Sequence, block_index: int, add_IDs: bool = False) -> SimpleNamespace:  # noqa: N803
     """
     Returns PyPulseq block at `block_index` position in `self.block_events`.
 
@@ -612,7 +617,7 @@ def get_block_gradients(block: SimpleNamespace, system: Opts) -> list[SimpleName
     return grads
 
 
-def register_adc_event(self, event: SimpleNamespace) -> tuple[int, int]:
+def register_adc_event(self: Sequence, event: SimpleNamespace) -> tuple[int, int]:
     """
 
     Parameters
@@ -670,7 +675,7 @@ def register_adc_event(self, event: SimpleNamespace) -> tuple[int, int]:
     return adc_id, shape_id
 
 
-def register_control_event(self, event: SimpleNamespace) -> int:
+def register_control_event(self: Sequence, event: SimpleNamespace) -> int:
     """
 
     Parameters
@@ -704,7 +709,7 @@ def register_control_event(self, event: SimpleNamespace) -> int:
     return control_id
 
 
-def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[int]]:
+def register_grad_event(self: Sequence, event: SimpleNamespace) -> int | tuple[int, list[int]]:
     """
     Parameters
     ----------
@@ -792,7 +797,7 @@ def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[i
     raise AssertionError('unreachable')
 
 
-def register_label_event(self, event: SimpleNamespace) -> int:
+def register_label_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -821,7 +826,7 @@ def register_label_event(self, event: SimpleNamespace) -> int:
     return label_id
 
 
-def register_soft_delay_event(self, event: SimpleNamespace) -> int:
+def register_soft_delay_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -866,7 +871,7 @@ def register_soft_delay_event(self, event: SimpleNamespace) -> int:
     return soft_delay_id
 
 
-def register_rf_shim_event(self, event: SimpleNamespace) -> int:
+def register_rf_shim_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -887,7 +892,7 @@ def register_rf_shim_event(self, event: SimpleNamespace) -> int:
     return rf_shim_id
 
 
-def register_rotation_event(self, event: SimpleNamespace) -> int:
+def register_rotation_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -917,7 +922,7 @@ def register_rotation_event(self, event: SimpleNamespace) -> int:
     return rotation_id
 
 
-def register_rf_event(self, event: SimpleNamespace) -> tuple[int, list[int]]:
+def register_rf_event(self: Sequence, event: SimpleNamespace) -> tuple[int, list[int]]:
     """
     Parameters
     ----------

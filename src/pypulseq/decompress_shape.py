@@ -23,7 +23,7 @@ def decompress_shape(compressed_shape: SimpleNamespace, force_decompression: boo
     decompressed_shape : numpy.ndarray
         Decompressed shape.
     """
-    data_pack = compressed_shape.data
+    data_pack: np.ndarray = compressed_shape.data
     data_pack_len = len(data_pack)
     num_samples = int(compressed_shape.num_samples)
 

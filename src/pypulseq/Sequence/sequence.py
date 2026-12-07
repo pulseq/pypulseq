@@ -16,7 +16,7 @@ from pypulseq.calc_rf_power import calc_rf_power
 from pypulseq.check_timing import check_timing as ext_check_timing
 from pypulseq.check_timing import print_error_report
 from pypulseq.decompress_shape import decompress_shape
-from pypulseq.event_lib import EventLibrary
+from pypulseq.event_lib import EventData, EventLibrary
 from pypulseq.opts import Opts
 from pypulseq.Sequence import block
 from pypulseq.Sequence.block import get_block_gradients
@@ -837,10 +837,10 @@ class Sequence:
         """
         return block.get_block(self, block_index)
 
-    def get_definition(self, key: str) -> str:
+    def get_definition(self, key: str) -> float | int | list | np.ndarray | str | tuple:
         """
         Return value of the definition specified by the key. These definitions can be added manually or read from the
-        header of a sequence file defined in the sequence header. An empty array is returned if the key is not defined.
+        header of a sequence file defined in the sequence header. An empty string is returned if the key is not defined.
 
         See also `pypulseq.Sequence.sequence.Sequence.set_definition()`.
 
@@ -851,11 +851,11 @@ class Sequence:
 
         Returns
         -------
-        str
-            Definition identified by `key` if found, else returns ''.
+        float, int, list, np.ndarray, str or tuple
+            Value of the definition identified by `key` if found, else returns ''.
         """
         if key in self.definitions:
-            return self.definitions[key]
+            return cast(float | int | list | np.ndarray | str | tuple, self.definitions[key])
         else:
             return ''
 
@@ -1402,7 +1402,7 @@ class Sequence:
 
         return seq_copy
 
-    def rf_from_lib_data(self, lib_data: list, use: str = '') -> SimpleNamespace:
+    def rf_from_lib_data(self, lib_data: EventData, use: str = '') -> SimpleNamespace:
         """
         Construct RF object from `lib_data`.
 
@@ -2007,7 +2007,7 @@ class Sequence:
 
         # Mark the ROTATIONS extension as required so readers without support for it fail
         if len(self.rotation_library.data) != 0:
-            required_extensions = self.get_definition('RequiredExtensions')
+            required_extensions = cast(str, self.get_definition('RequiredExtensions'))
             if 'ROTATIONS' not in required_extensions.split():
                 self.set_definition('RequiredExtensions', (required_extensions.strip() + ' ROTATIONS').strip())
 

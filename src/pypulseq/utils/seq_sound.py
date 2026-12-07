@@ -71,7 +71,7 @@ def seq_sound(
     def _interp(channel: np.ndarray, weight: float) -> np.ndarray:
         if channel.shape[1] == 0:
             return np.zeros(sound_length)
-        return np.interp(t_out, channel[0], channel[1] * weight, left=0.0, right=0.0)
+        return np.asarray(np.interp(t_out, channel[0], channel[1] * weight, left=0.0, right=0.0))
 
     # --- X channel → channel 1, Y channel → channel 2, Z channel → split equally ---
     sound_data[0, :] = _interp(gw_data[0], channel_weights[0])

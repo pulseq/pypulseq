@@ -297,7 +297,7 @@ class EventLibrary:
             format specifier if N > 0, and similar to {.0f} otherwise.
             """
             mags = 10 ** (digits - (np.ceil(np.log10(abs(data) + 1e-12))) if digits > 0 else -digits)
-            result = np.round(data * mags) / mags
+            result: np.ndarray = np.round(data * mags) / mags
             result.flags.writeable = False
             return result
 

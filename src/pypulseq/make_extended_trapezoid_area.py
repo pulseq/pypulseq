@@ -93,7 +93,7 @@ def make_extended_trapezoid_area(
     raster_time = system.grad_raster_time
 
     def _to_raster(time: float) -> float:
-        return np.ceil(time / raster_time) * raster_time
+        return float(np.ceil(time / raster_time) * raster_time)
 
     def _calc_ramp_time(grad_1: float, grad_2: float) -> float:
         return _to_raster(abs(grad_1 - grad_2) / max_slew)
