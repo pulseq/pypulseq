@@ -1,5 +1,4 @@
 import itertools
-import numbers
 from math import ceil, floor, gcd, isclose, prod
 from types import SimpleNamespace
 from warnings import warn
@@ -65,7 +64,7 @@ def make_adc(
     if system is None:
         system = Opts.default
 
-    if not isinstance(num_samples, numbers.Integral) or isinstance(num_samples, bool) or num_samples <= 0:
+    if not isinstance(num_samples, (int, np.integer)) or isinstance(num_samples, bool) or num_samples <= 0:
         raise ValueError('num_samples must be a positive integer.')
 
     if not np.isfinite(dwell) or dwell < 0:

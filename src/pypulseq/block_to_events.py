@@ -36,9 +36,9 @@ def block_to_events(*args: BlockEvent) -> tuple[BlockEvent, ...]:
     return args
 
 
-def __get_label_events_if_any(*events: list) -> list:
+def __get_label_events_if_any(*events: BlockEvent) -> list[BlockEvent]:
     # Are any of the events labels? If yes, extract them from dict()
-    final_events = []
+    final_events: list[BlockEvent] = []
     for e in events:
         if isinstance(e, dict):  # Only labels are stored as dicts
             final_events.extend(e.values())

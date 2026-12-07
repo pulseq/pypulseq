@@ -962,14 +962,14 @@ class Sequence:
         ng = len(gw_data)
 
         # Gradient delay handling
-        if isinstance(trajectory_delay, numbers.Real):
+        if isinstance(trajectory_delay, (int, float, np.integer, np.floating)):
             gradient_delays = [float(trajectory_delay)] * ng
         else:
             assert len(trajectory_delay_array) == ng  # Need to have same number of gradient channels
             gradient_delays = list(trajectory_delay_array)
 
         # Gradient offset handling
-        if isinstance(gradient_offset, numbers.Real):
+        if isinstance(gradient_offset, (int, float, np.integer, np.floating)):
             gradient_offsets = [float(gradient_offset)] * ng
         else:
             gradient_offset_array = np.asarray(gradient_offset, dtype=float)

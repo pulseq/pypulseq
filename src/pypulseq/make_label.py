@@ -1,4 +1,3 @@
-import numbers
 from types import SimpleNamespace
 
 import numpy as np
@@ -71,7 +70,7 @@ def make_label(label: str, type: str, value: bool | float | int) -> SimpleNamesp
         raise ValueError(f'Invalid label. Must be one of {arr_supported_labels}.')
     if type not in ['SET', 'INC']:
         raise ValueError("Invalid type. Must be one of 'SET' or 'INC'.")
-    if not isinstance(value, (numbers.Real, np.bool_)):
+    if not isinstance(value, (int, float, np.integer, np.floating, np.bool_)):
         raise ValueError('Must supply a valid numerical or logical value.')
     if not np.isfinite(value):
         raise ValueError('Label value must be finite.')
