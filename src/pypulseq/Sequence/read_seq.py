@@ -207,10 +207,10 @@ def read(self: Sequence, path: str, detect_rf_use: bool | None = None, remove_du
                 extension_id = int(section[18:])
                 self.set_extension_string_ID('LABELSET', extension_id)
 
-                def l1(s):
+                def l1(s: str) -> int:
                     return int(s)
 
-                def l2(s):
+                def l2(s: str) -> int:
                     labels = get_supported_labels()
                     if s not in labels:
                         input_file.close()
@@ -225,10 +225,10 @@ def read(self: Sequence, path: str, detect_rf_use: bool | None = None, remove_du
                 extension_id = int(section[18:])
                 self.set_extension_string_ID('LABELINC', extension_id)
 
-                def l1(s):
+                def l1(s: str) -> int:
                     return int(s)
 
-                def l2(s):
+                def l2(s: str) -> int:
                     labels = get_supported_labels()
                     if s not in labels:
                         input_file.close()
@@ -894,13 +894,13 @@ def __fromstring(line: str, format_spec: list) -> list:
     return data
 
 
-def __preproc_rf_shim_data(data):
+def __preproc_rf_shim_data(data: list) -> tuple[float, ...]:
     if len(data) != 2 * int(data[0]) + 1:
         raise ValueError('Error reading RF shim extension data')
     return tuple(float(d) for d in data[1:])
 
 
-def __str2num(value):
+def __str2num(value: str) -> int | float:
     try:
         return int(value)
     except ValueError:

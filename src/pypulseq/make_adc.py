@@ -247,6 +247,6 @@ def _prime_factors(n: int) -> list[int]:
         return factors
 
 
-def _lcm(a, b):
+def _lcm(a: int, b: int) -> int:
     """Calculates the least common multiple of a and b."""
     return (a * b) // gcd(a, b)

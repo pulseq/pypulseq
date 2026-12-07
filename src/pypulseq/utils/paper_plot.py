@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 
 from pypulseq import eps
 
@@ -91,9 +92,9 @@ def paper_plot(
     spec = fig.add_gridspec(nrows=4, ncols=1, hspace=0.0)
     axes = []
 
-    def format_axis(ax, xlim, ylim):
-        ax.set_xlim(xlim)
-        ax.set_ylim(ylim)
+    def format_axis(ax: Axes, xlim: list[float], ylim: list[float]) -> None:
+        ax.set_xlim(*xlim)
+        ax.set_ylim(*ylim)
         ax.set_xticks([])
         ax.set_yticks([])
         ax.set_facecolor('white')

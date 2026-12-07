@@ -1614,7 +1614,7 @@ class Sequence:
         self.extension_string_idx.append(extension_str)
         assert len(self.extension_numeric_idx) == len(self.extension_string_idx)
 
-    def apply_soft_delay(self, **kwargs):
+    def apply_soft_delay(self, **kwargs: float) -> None:
         """
         Apply soft delay values to modify block durations in the sequence.
 

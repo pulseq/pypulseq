@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import numpy as np
@@ -229,7 +230,9 @@ def make_extended_trapezoid_area(
                 max_duration *= 2
                 solution = _find_solution(max_duration)
 
-            def binary_search(fun, lower_limit, upper_limit):
+            def binary_search(
+                fun: Callable[[int], tuple[int, int, int, float] | None], lower_limit: int, upper_limit: int
+            ) -> tuple[int, int, int, float] | None:
                 if lower_limit == upper_limit - 1:
                     return fun(upper_limit)
 
@@ -241,6 +244,9 @@ def make_extended_trapezoid_area(
                     return binary_search(fun, test_value, upper_limit)
 
             solution = binary_search(_find_solution, max_duration // 2, max_duration)
+
+            if solution is None:
+                raise ValueError(f'Could not find a solution for area={area}.')
 
     else:  # duration was given, so calculate solution for this duration
         duration_raster = max(round(_to_raster(duration) / raster_time), 2)
@@ -264,7 +270,11 @@ def make_extended_trapezoid_area(
         amplitudes = np.array([grad_start, grad_amp, grad_end])
 
     grad = make_extended_trapezoid(
-        channel=channel, amplitudes=amplitudes, convert_to_arbitrary=convert_to_arbitrary, system=system, times=times
+        channel=channel,
+        amplitudes=amplitudes,
+        convert_to_arbitrary=convert_to_arbitrary,
+        system=system,
+        times=np.array(times),
     )
 
     # Overwrite trace

@@ -140,11 +140,11 @@ class Opts:
         self.gamma: float = gamma
         self.B0: float = B0
 
-    def set_as_default(self):
+    def set_as_default(self) -> None:
         Opts.default = self
 
     @classmethod
-    def reset_default(cls):
+    def reset_default(cls) -> None:
         cls.default = Opts(
             max_grad=convert(from_value=40, from_unit='mT/m'),
             max_slew=convert(from_value=170, from_unit='T/m/s'),

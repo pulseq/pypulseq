@@ -5,12 +5,13 @@ import itertools
 import math
 import numbers
 import typing
-from typing import Literal
+from typing import Any, Literal
 
 import matplotlib as mpl
 import numpy as np
 from cycler import cycler
 from matplotlib import pyplot as plt
+from matplotlib.backend_bases import MouseEvent
 from matplotlib.figure import Figure
 
 from pypulseq import eps
@@ -176,7 +177,7 @@ class SeqPlot:
 
         if _MPLCURSORS_AVAILABLE:
             self._setup_cursor(self.fig1)
-            if not stacked:  # Avoid double setup if same figure
+            if not stacked and self.fig2 is not None:  # Avoid double setup if same figure
                 self._setup_cursor(self.fig2)
 
         # Setup dynamic guides if requested and not already provided by overlay
@@ -198,7 +199,7 @@ class SeqPlot:
                     self._vlines[ax] = ln
 
                 # Motion handler
-                def _motion(event):
+                def _motion(event: MouseEvent) -> None:
                     if event.inaxes in unique_axes and event.xdata is not None:
                         x = event.xdata
                         for ln in self._vlines.values():
@@ -230,10 +231,10 @@ class SeqPlot:
         if plot_now:
             self.show()
 
-    def show(self):
+    def show(self) -> None:
         plt.show()
 
-    def _setup_cursor(self, fig):
+    def _setup_cursor(self, fig: Figure) -> None:
         for ax in fig.axes:
             lines = ax.get_lines()
             for line in lines:
@@ -243,7 +244,7 @@ class SeqPlot:
                     cursor.connect('remove', lambda sel: self._hide_datatip_guides(sel))  # new
                     self._cursors.append(cursor)
 
-    def _on_datatip(self, sel):
+    def _on_datatip(self, sel: Any) -> None:
         """
         Called when a datatip is created (user clicks via mplcursors).
         Populate annotation text and, if guides exist, move them to the selected x position.
@@ -315,7 +316,7 @@ class SeqPlot:
 
         self._update_guides()
 
-    def _hide_datatip_guides(self, sel):  # noqa
+    def _hide_datatip_guides(self, sel: Any) -> None:  # noqa
         # Hide guides when datatip removed (connected to mplcursors 'remove' event)
         if getattr(self, '_vlines', None):
             for ln in self._vlines.values():
@@ -325,7 +326,7 @@ class SeqPlot:
                     with contextlib.suppress(Exception):
                         fig.canvas.draw_idle()
 
-    def _update_guides(self):
+    def _update_guides(self) -> None:
         # Update autoscale for all axes involved and redraw figures
         for ax in tuple(self.ax1) + tuple(self.ax2):  # Flatten tuples for iteration
             with contextlib.suppress(Exception):
@@ -339,19 +340,19 @@ class SeqPlot:
 
 
 def _seq_plot(
-    seq,
-    label,
-    show_blocks,
-    save,
-    time_range,
-    time_disp,
-    grad_disp,
-    clear,
-    fig1,
-    fig2,
-    stacked,
-    rf_plot,
-):
+    seq: Sequence,
+    label: str,
+    show_blocks: bool,
+    save: bool,
+    time_range: tuple[float, float],
+    time_disp: str,
+    grad_disp: str,
+    clear: bool,
+    fig1: Figure | None,
+    fig2: Figure | None,
+    stacked: bool,
+    rf_plot: Literal['auto', 'abs', 'real', 'imag'],
+) -> tuple:
     mpl.rcParams['lines.linewidth'] = 0.75  # Set default Matplotlib linewidth
 
     valid_time_units = ['s', 'ms', 'us']
@@ -448,7 +449,7 @@ def _seq_plot(
     g_factor_list = [1e-3, 1e3 / seq.system.gamma]
     g_factor = g_factor_list[valid_grad_units.index(grad_disp)]
 
-    t0 = 0
+    t0 = 0.0
     label_defined = False
     label_idx_to_plot = []
     label_legend_to_plot = []
@@ -722,16 +723,16 @@ def _seq_plot(
     # Setting display limits
     disp_range = t_factor * np.array([time_range[0], min(t0, time_range[1])])
     for sp in [sp11, sp12, sp13, sp21, sp22, sp23]:
-        sp.set_xlim(disp_range)
+        sp.set_xlim(disp_range[0], disp_range[1])
 
     # Enable grid on all subplots (explicitly set to True, don't toggle)
     for sp in [sp11, sp12, sp13, sp21, sp22, sp23]:
         sp.grid(True)
 
     # Store the t_factor on the figures so interactive callbacks can convert displayed x back to sequence time
-    fig1._seq_t_factor = t_factor
+    fig1._seq_t_factor = t_factor  # type: ignore[attr-defined]  # monkey-patched attribute, read via getattr in callbacks
     if fig2 is not None:
-        fig2._seq_t_factor = t_factor
+        fig2._seq_t_factor = t_factor  # type: ignore[attr-defined]  # monkey-patched attribute, read via getattr in callbacks
 
     fig1.tight_layout()
     if not stacked:
