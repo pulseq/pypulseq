@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import numbers
 import warnings
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -74,8 +73,7 @@ def set_block(self: Sequence, block_index: int, *args: SimpleNamespace | float) 
     extensions = []
 
     for event in events:
-        if not isinstance(event, numbers.Real):  # If event is not a block duration
-            event = cast(SimpleNamespace, event)
+        if not isinstance(event, (int, float, np.integer, np.floating)):  # If event is not a block duration
             if event.type == 'rf':
                 if new_block[1] != 0:
                     raise ValueError('Multiple RF events were specified in set_block')
@@ -204,7 +202,7 @@ def set_block(self: Sequence, block_index: int, *args: SimpleNamespace | float) 
                 raise ValueError(f'Unknown event type {event.type} passed to set_block().')
         else:
             # Delay given as floating number (internal use only, e.g., from get_block())
-            duration = max(duration, cast(float, event))
+            duration = max(duration, event)
 
     # =========
     # ADD EXTENSIONS

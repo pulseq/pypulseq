@@ -85,7 +85,7 @@ class Sequence:
         self.use_block_cache = use_block_cache
         self.block_cache: dict[int, SimpleNamespace] = {}
         self.next_free_block_ID = 1
-        self.definitions: dict[str, Any] = {}
+        self.definitions: dict[str, float | int | list | np.ndarray | str | tuple] = {}
 
         self.rf_raster_time = self.system.rf_raster_time
         self.grad_raster_time = self.system.grad_raster_time
@@ -855,7 +855,7 @@ class Sequence:
             Value of the definition identified by `key` if found, else returns ''.
         """
         if key in self.definitions:
-            return cast(float | int | list | np.ndarray | str | tuple, self.definitions[key])
+            return self.definitions[key]
         else:
             return ''
 

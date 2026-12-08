@@ -1,6 +1,4 @@
-import numbers
 from types import SimpleNamespace
-from typing import Any, cast
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -52,7 +50,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
 
 
 def rotate_3d(
-    *args: SimpleNamespace,
+    *args: SimpleNamespace | list[SimpleNamespace] | tuple[SimpleNamespace, ...],
     rotation: np.ndarray | list | tuple | float | Rotation,
     system: Opts | None = None,
 ) -> list[SimpleNamespace]:
@@ -100,10 +98,15 @@ def rotate_3d(
 
     rot_mat = _rotation_to_matrix(rotation)
 
-    raw_events: tuple[Any, ...] = block_to_events(*args)
-    if len(raw_events) == 1 and isinstance(raw_events[0], (list, tuple)):
-        raw_events = tuple(raw_events[0])  # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...)
-    events = cast(tuple[SimpleNamespace | float | int | None, ...], raw_events)
+    # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...), which pass the
+    # returned list of events as a single argument
+    flat_args: list[SimpleNamespace] = []
+    for arg in args:
+        if isinstance(arg, (list, tuple)):
+            flat_args.extend(arg)
+        else:
+            flat_args.append(arg)
+    events: tuple[SimpleNamespace | float | int | None, ...] = block_to_events(*flat_args)
 
     axes = ['x', 'y', 'z']
     grads_in: dict[str, SimpleNamespace] = {}
@@ -111,10 +114,9 @@ def rotate_3d(
     for event in events:
         if event is None:
             continue
-        if isinstance(event, numbers.Real):
+        if isinstance(event, (int, float, np.integer, np.floating)):
             bypass.append(make_delay(float(event)))  # block_duration of a block passed as input
             continue
-        event = cast(SimpleNamespace, event)
         if getattr(event, 'type', None) not in ('grad', 'trap'):
             bypass.append(event)
         elif event.channel not in axes:

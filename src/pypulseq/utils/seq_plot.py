@@ -286,11 +286,11 @@ class SeqPlot:
             if val is not None:
                 try:
                     if field[0] == 'a':
-                        name = getattr(self.seq, 'adc_id2name_map', {})[val]
+                        name = self.seq.adc_id_to_name_map[val]
                     elif field[0] == 'r':
-                        name = getattr(self.seq, 'rf_id2name_map', {})[val]
+                        name = self.seq.rf_id_to_name_map[val]
                     else:
-                        name = getattr(self.seq, 'grad_id2name_map', {})[val]
+                        name = self.seq.grad_id_to_name_map[val]
 
                     lines_txt.append(f"blk: {display_blk} {field}_id: {val} '{name}'")
                 except Exception:

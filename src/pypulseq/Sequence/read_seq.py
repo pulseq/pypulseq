@@ -4,7 +4,7 @@ import re
 import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Literal, TextIO
+from typing import TYPE_CHECKING, Any, Literal, TextIO, cast
 
 import numpy as np
 
@@ -86,19 +86,19 @@ def read(self: Sequence, path: str, detect_rf_use: bool | None = None, remove_du
 
             # Gradient raster time
             if 'GradientRasterTime' in self.definitions:
-                self.grad_raster_time = float(self.definitions['GradientRasterTime'])
+                self.grad_raster_time = cast(float, self.definitions['GradientRasterTime'])
 
             # Radio frequency raster time
             if 'RadiofrequencyRasterTime' in self.definitions:
-                self.rf_raster_time = float(self.definitions['RadiofrequencyRasterTime'])
+                self.rf_raster_time = cast(float, self.definitions['RadiofrequencyRasterTime'])
 
             # ADC raster time
             if 'AdcRasterTime' in self.definitions:
-                self.adc_raster_time = float(self.definitions['AdcRasterTime'])
+                self.adc_raster_time = cast(float, self.definitions['AdcRasterTime'])
 
             # Block duration raster
             if 'BlockDurationRaster' in self.definitions:
-                self.block_duration_raster = float(self.definitions['BlockDurationRaster'])
+                self.block_duration_raster = cast(float, self.definitions['BlockDurationRaster'])
             else:
                 warnings.warn(f'No BlockDurationRaster found in file. Using default of {self.block_duration_raster}.')
 
@@ -488,7 +488,7 @@ def read(self: Sequence, path: str, detect_rf_use: bool | None = None, remove_du
         self.remove_duplicates(in_place=True)
 
 
-def __read_definitions(input_file: TextIO) -> dict[str, DefinitionValue]:
+def __read_definitions(input_file: TextIO) -> dict[str, float | int | list | np.ndarray | str | tuple]:
     """
     Read the [DEFINITIONS] section of a sequence fil and return a map of key/value entries.
 
@@ -502,7 +502,7 @@ def __read_definitions(input_file: TextIO) -> dict[str, DefinitionValue]:
     definitions : dict{str, str}
         Dict object containing key value pairs of definitions.
     """
-    definitions: dict[str, DefinitionValue] = {}
+    definitions: dict[str, float | int | list | np.ndarray | str | tuple] = {}
     line = __skip_comments(input_file)
     while line != -1 and not (line == '' or line[0] == '#'):
         tok = line.split(' ')

@@ -67,20 +67,18 @@ def write(self: Sequence, file_name: str | Path, create_signature: bool, remove_
 
         if len(self.definitions) != 0:
             output_file.write('[DEFINITIONS]\n')
-            keys = sorted(self.definitions.keys())
-            values = [self.definitions[k] for k in keys]
-            for block_counter in range(len(keys)):
-                output_file.write(f'{keys[block_counter]} ')
-                if isinstance(values[block_counter], str):
-                    output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], numbers.Real):
-                    output_file.write(f'{values[block_counter]:0.9g} ')
-                elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
-                    for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], numbers.Real):
-                            output_file.write(f'{values[block_counter][i]:0.9g} ')
+            for key, value in sorted(self.definitions.items()):
+                output_file.write(f'{key} ')
+                if isinstance(value, str):
+                    output_file.write(value + ' ')
+                elif isinstance(value, (int, float, np.integer, np.floating)):
+                    output_file.write(f'{value:0.9g} ')
+                elif isinstance(value, (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
+                    for element in value:
+                        if isinstance(element, numbers.Real):
+                            output_file.write(f'{element:0.9g} ')
                         else:
-                            output_file.write(f'{values[block_counter][i]} ')
+                            output_file.write(f'{element} ')
                 else:
                     raise RuntimeError('Unsupported definition')
                 output_file.write('\n')
@@ -377,20 +375,18 @@ def write_v141(
 
         if len(self.definitions) != 0:
             output_file.write('[DEFINITIONS]\n')
-            keys = sorted(self.definitions.keys())
-            values = [self.definitions[k] for k in keys]
-            for block_counter in range(len(keys)):
-                output_file.write(f'{keys[block_counter]} ')
-                if isinstance(values[block_counter], str):
-                    output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], numbers.Real):
-                    output_file.write(f'{values[block_counter]:0.9g} ')
-                elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
-                    for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], numbers.Real):
-                            output_file.write(f'{values[block_counter][i]:0.9g} ')
+            for key, value in sorted(self.definitions.items()):
+                output_file.write(f'{key} ')
+                if isinstance(value, str):
+                    output_file.write(value + ' ')
+                elif isinstance(value, (int, float, np.integer, np.floating)):
+                    output_file.write(f'{value:0.9g} ')
+                elif isinstance(value, (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
+                    for element in value:
+                        if isinstance(element, numbers.Real):
+                            output_file.write(f'{element:0.9g} ')
                         else:
-                            output_file.write(f'{values[block_counter][i]} ')
+                            output_file.write(f'{element} ')
                 else:
                     raise RuntimeError('Unsupported definition')
                 output_file.write('\n')
