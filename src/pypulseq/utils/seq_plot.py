@@ -5,11 +5,14 @@ import itertools
 import math
 import numbers
 import typing
-from typing import Literal
+from typing import Any, Literal
 
 import matplotlib as mpl
 import numpy as np
+from cycler import cycler
 from matplotlib import pyplot as plt
+from matplotlib.backend_bases import MouseEvent
+from matplotlib.figure import Figure
 
 from pypulseq import eps
 from pypulseq.calc_rf_center import calc_rf_center
@@ -82,18 +85,20 @@ class SeqPlot:
     vlines : dict (axis -> Line2D) if show_guides enabled
     """
 
+    stacked: bool
+
     def __init__(
         self,
         seq: Sequence,
         label: str = '',
         show_blocks: bool = False,
         save: bool = False,
-        time_range=(0, np.inf),
+        time_range: tuple[float, float] = (0, np.inf),
         time_disp: str = 's',
         grad_disp: str = 'kHz/m',
         plot_now: bool = True,
         clear: bool = True,
-        overlay: SeqPlot = None,
+        overlay: SeqPlot | None = None,
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
@@ -103,33 +108,29 @@ class SeqPlot:
             show_guides = False
 
         # Prepare fig1/fig2 from overlay if provided
+        fig1: Figure | None = None
+        fig2: Figure | None = None
         if overlay is not None:
             if overlay.__class__.__name__ != 'SeqPlot':  # not sure why isinstance() does not work here
                 raise ValueError('overlay must be an instance of SeqPlot or None')
 
             # If the overlay's figure objects have been closed, create new figures instead.
-            fig1 = (
-                overlay.fig1
-                if getattr(overlay, 'fig1', None) and plt.fignum_exists(getattr(overlay.fig1, 'number', None))
-                else None
-            )
-            fig2 = (
-                overlay.fig2
-                if getattr(overlay, 'fig2', None) and plt.fignum_exists(getattr(overlay.fig2, 'number', None))
-                else None
-            )
+            overlay_fig1 = getattr(overlay, 'fig1', None)
+            if overlay_fig1 is not None and plt.fignum_exists(overlay_fig1.number):
+                fig1 = overlay_fig1
+            overlay_fig2 = getattr(overlay, 'fig2', None)
+            if overlay_fig2 is not None and plt.fignum_exists(overlay_fig2.number):
+                fig2 = overlay_fig2
 
             # Force using overlay stacking mode and avoid clearing the overlay by default.
-            stacked = overlay.stacked
+            stacked = bool(overlay.stacked)
             clear = False
-        else:
-            fig1, fig2 = None, None
 
         self.seq = seq
         self.stacked = stacked
-        self._cursors = []
+        self._cursors: list[typing.Any] = []
         self._vlines = None  # populated if show_guides enabled
-        self._guide_cids = []  # mpl_connect IDs for motion events
+        self._guide_cids: list[tuple[typing.Any, int]] = []  # (canvas, mpl_connect ID) pairs for motion events
         self._show_guides = show_guides
 
         # Respect plot_now even when matplotlib interactive mode is enabled:
@@ -176,7 +177,7 @@ class SeqPlot:
 
         if _MPLCURSORS_AVAILABLE:
             self._setup_cursor(self.fig1)
-            if not stacked:  # Avoid double setup if same figure
+            if not stacked and self.fig2 is not None:  # Avoid double setup if same figure
                 self._setup_cursor(self.fig2)
 
         # Setup dynamic guides if requested and not already provided by overlay
@@ -198,7 +199,7 @@ class SeqPlot:
                     self._vlines[ax] = ln
 
                 # Motion handler
-                def _motion(event):
+                def _motion(event: MouseEvent) -> None:
                     if event.inaxes in unique_axes and event.xdata is not None:
                         x = event.xdata
                         for ln in self._vlines.values():
@@ -230,10 +231,10 @@ class SeqPlot:
         if plot_now:
             self.show()
 
-    def show(self):
+    def show(self) -> None:
         plt.show()
 
-    def _setup_cursor(self, fig):
+    def _setup_cursor(self, fig: Figure) -> None:
         for ax in fig.axes:
             lines = ax.get_lines()
             for line in lines:
@@ -243,7 +244,7 @@ class SeqPlot:
                     cursor.connect('remove', lambda sel: self._hide_datatip_guides(sel))  # new
                     self._cursors.append(cursor)
 
-    def _on_datatip(self, sel):
+    def _on_datatip(self, sel: Any) -> None:
         """
         Called when a datatip is created (user clicks via mplcursors).
         Populate annotation text and, if guides exist, move them to the selected x position.
@@ -269,7 +270,7 @@ class SeqPlot:
         # Try finding corresponding block; if it fails (click outside sequence/time range) handle gracefully
         try:
             block_index = self.seq.find_block_by_time(seq_time)
-            rb = self.seq.get_raw_block_content_IDs(block_index)
+            rb = self.seq.get_raw_block_content_IDs(block_index) if block_index is not None else None
         except Exception:
             block_index = None
             rb = None
@@ -285,11 +286,11 @@ class SeqPlot:
             if val is not None:
                 try:
                     if field[0] == 'a':
-                        name = self.seq.adc_id2name_map[val]
+                        name = self.seq.adc_id_to_name_map[val]
                     elif field[0] == 'r':
-                        name = self.seq.rf_id2name_map[val]
+                        name = self.seq.rf_id_to_name_map[val]
                     else:
-                        name = self.seq.grad_id2name_map[val]
+                        name = self.seq.grad_id_to_name_map[val]
 
                     lines_txt.append(f"blk: {display_blk} {field}_id: {val} '{name}'")
                 except Exception:
@@ -315,7 +316,7 @@ class SeqPlot:
 
         self._update_guides()
 
-    def _hide_datatip_guides(self, sel):  # noqa
+    def _hide_datatip_guides(self, sel: Any) -> None:  # noqa
         # Hide guides when datatip removed (connected to mplcursors 'remove' event)
         if getattr(self, '_vlines', None):
             for ln in self._vlines.values():
@@ -325,7 +326,7 @@ class SeqPlot:
                     with contextlib.suppress(Exception):
                         fig.canvas.draw_idle()
 
-    def _update_guides(self):
+    def _update_guides(self) -> None:
         # Update autoscale for all axes involved and redraw figures
         for ax in tuple(self.ax1) + tuple(self.ax2):  # Flatten tuples for iteration
             with contextlib.suppress(Exception):
@@ -339,19 +340,19 @@ class SeqPlot:
 
 
 def _seq_plot(
-    seq,
-    label,
-    show_blocks,
-    save,
-    time_range,
-    time_disp,
-    grad_disp,
-    clear,
-    fig1,
-    fig2,
-    stacked,
-    rf_plot,
-):
+    seq: Sequence,
+    label: str,
+    show_blocks: bool,
+    save: bool,
+    time_range: tuple[float, float],
+    time_disp: str,
+    grad_disp: str,
+    clear: bool,
+    fig1: Figure | None,
+    fig2: Figure | None,
+    stacked: bool,
+    rf_plot: Literal['auto', 'abs', 'real', 'imag'],
+) -> tuple:
     mpl.rcParams['lines.linewidth'] = 0.75  # Set default Matplotlib linewidth
 
     valid_time_units = ['s', 'ms', 'us']
@@ -448,7 +449,7 @@ def _seq_plot(
     g_factor_list = [1e-3, 1e3 / seq.system.gamma]
     g_factor = g_factor_list[valid_grad_units.index(grad_disp)]
 
-    t0 = 0
+    t0 = 0.0
     label_defined = False
     label_idx_to_plot = []
     label_legend_to_plot = []
@@ -462,8 +463,7 @@ def _seq_plot(
     if len(label_idx_to_plot) != 0:
         p = parula.main(len(label_idx_to_plot) + 1)
         label_colors_to_plot = p(np.arange(len(label_idx_to_plot)))
-        cycler = mpl.cycler(color=label_colors_to_plot)
-        sp11.set_prop_cycle(cycler)
+        sp11.set_prop_cycle(cycler(color=label_colors_to_plot))
 
     # Block timings
     block_edges = np.cumsum([0] + [x[1] for x in sorted(seq.block_durations.items())])
@@ -529,11 +529,11 @@ def _seq_plot(
                     t = t0 + adc.delay + (adc.num_samples - 1) / 2 * adc.dwell
                     _t = [t_factor * t] * len(lbl_vals)
                     # Plot each label individually to retrieve each corresponding Line2D object
-                    p = itertools.chain.from_iterable(
+                    label_lines = itertools.chain.from_iterable(
                         [sp11.plot(__t, _lbl_vals, '.') for __t, _lbl_vals in zip(_t, lbl_vals, strict=True)]
                     )
                     if len(label_legend_to_plot) != 0:
-                        sp11.legend(list(p), label_legend_to_plot, loc='upper left')
+                        sp11.legend(list(label_lines), label_legend_to_plot, loc='upper left')
                         label_legend_to_plot = []
 
             if getattr(block, 'rf', None) is not None:  # RF
@@ -651,8 +651,8 @@ def _seq_plot(
 
             grads = get_block_gradients(block, seq.system)  # Gradients in the physical (rotated) frame
             for x in range(3):  # Gradients
-                if grads[x] is not None:
-                    grad = grads[x]
+                grad = grads[x]
+                if grad is not None:
                     if grad.type == 'grad':
                         # We extend the shape by adding the first and the last points in an effort of making the
                         # display a bit less confusing...
@@ -723,16 +723,16 @@ def _seq_plot(
     # Setting display limits
     disp_range = t_factor * np.array([time_range[0], min(t0, time_range[1])])
     for sp in [sp11, sp12, sp13, sp21, sp22, sp23]:
-        sp.set_xlim(disp_range)
+        sp.set_xlim(disp_range[0], disp_range[1])
 
     # Enable grid on all subplots (explicitly set to True, don't toggle)
     for sp in [sp11, sp12, sp13, sp21, sp22, sp23]:
         sp.grid(True)
 
     # Store the t_factor on the figures so interactive callbacks can convert displayed x back to sequence time
-    fig1._seq_t_factor = t_factor
+    fig1._seq_t_factor = t_factor  # type: ignore[attr-defined]  # monkey-patched attribute, read via getattr in callbacks
     if fig2 is not None:
-        fig2._seq_t_factor = t_factor
+        fig2._seq_t_factor = t_factor  # type: ignore[attr-defined]  # monkey-patched attribute, read via getattr in callbacks
 
     fig1.tight_layout()
     if not stacked:

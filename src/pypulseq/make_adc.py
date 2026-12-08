@@ -1,5 +1,4 @@
 import itertools
-import numbers
 from math import ceil, floor, gcd, isclose, prod
 from types import SimpleNamespace
 from warnings import warn
@@ -65,7 +64,7 @@ def make_adc(
     if system is None:
         system = Opts.default
 
-    if not isinstance(num_samples, numbers.Integral) or isinstance(num_samples, bool) or num_samples <= 0:
+    if not isinstance(num_samples, (int, np.integer)) or isinstance(num_samples, bool) or num_samples <= 0:
         raise ValueError('num_samples must be a positive integer.')
 
     if not np.isfinite(dwell) or dwell < 0:
@@ -184,7 +183,7 @@ def calc_adc_segments(
     # Siemens: Number of Samples should be divisible by a divisor
     gcd_adcdiv = gcd(min_samples_segment, system.adc_samples_divisor)
     if gcd_adcdiv != system.adc_samples_divisor:
-        min_samples_segment *= system.adc_samples_divisor / gcd_adcdiv
+        min_samples_segment *= system.adc_samples_divisor // gcd_adcdiv
 
     # Get segment multiplier
     if mode == 'shorten':
@@ -248,6 +247,6 @@ def _prime_factors(n: int) -> list[int]:
         return factors
 
 
-def _lcm(a, b):
+def _lcm(a: int, b: int) -> int:
     """Calculates the least common multiple of a and b."""
     return (a * b) // gcd(a, b)

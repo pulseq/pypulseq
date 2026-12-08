@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import hashlib
 import numbers
 from pathlib import Path
+from typing import TYPE_CHECKING
 from warnings import warn
 
 import numpy as np
@@ -8,10 +11,13 @@ import numpy as np
 from pypulseq import __version__
 from pypulseq.supported_labels_rf_use import get_supported_labels, get_supported_rf_uses
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 version_major, version_minor, version_revision = __version__.split('.')[:3]
 
 
-def write(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
+def write(self: Sequence, file_name: str | Path, create_signature: bool, remove_duplicates: bool = True) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 
@@ -61,20 +67,18 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
 
         if len(self.definitions) != 0:
             output_file.write('[DEFINITIONS]\n')
-            keys = sorted(self.definitions.keys())
-            values = [self.definitions[k] for k in keys]
-            for block_counter in range(len(keys)):
-                output_file.write(f'{keys[block_counter]} ')
-                if isinstance(values[block_counter], str):
-                    output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], numbers.Real):
-                    output_file.write(f'{values[block_counter]:0.9g} ')
-                elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
-                    for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], numbers.Real):
-                            output_file.write(f'{values[block_counter][i]:0.9g} ')
+            for key, value in sorted(self.definitions.items()):
+                output_file.write(f'{key} ')
+                if isinstance(value, str):
+                    output_file.write(value + ' ')
+                elif isinstance(value, (int, float, np.integer, np.floating)):
+                    output_file.write(f'{value:0.9g} ')
+                elif isinstance(value, (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
+                    for element in value:
+                        if isinstance(element, numbers.Real):
+                            output_file.write(f'{element:0.9g} ')
                         else:
-                            output_file.write(f'{values[block_counter][i]} ')
+                            output_file.write(f'{element} ')
                 else:
                     raise RuntimeError('Unsupported definition')
                 output_file.write('\n')
@@ -132,8 +136,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write('# ..      Hz/m  Hz/m Hz/m        ..         ..          us\n')
             output_file.write('[GRADIENTS]\n')
             id_format_str = '{:.0f} {:12g} {:12g} {:12g} {:.0f} {:.0f} {:.0f}\n'  # Refer lines 20-21
-            keys = np.array(list(self.grad_library.data.keys()))
-            for k in keys[arb_grad_mask]:
+            grad_keys = np.array(list(self.grad_library.data.keys()))
+            for k in grad_keys[arb_grad_mask]:
                 s = id_format_str.format(
                     k,
                     *self.grad_library.data[k][:5],
@@ -147,9 +151,9 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write('# id amplitude rise flat fall delay\n')
             output_file.write('# ..      Hz/m   us   us   us    us\n')
             output_file.write('[TRAP]\n')
-            keys = np.array(list(self.grad_library.data.keys()))
+            grad_keys = np.array(list(self.grad_library.data.keys()))
             id_format_str = '{:2.0f} {:12g} {:3.0f} {:4.0f} {:3.0f} {:3.0f}\n'
-            for k in keys[trap_grad_mask]:
+            for k in grad_keys[trap_grad_mask]:
                 data = np.copy(self.grad_library.data[k])  # Make a copy to leave the original untouched
                 data[1:] = np.round(1e6 * data[1:])
                 """
@@ -235,8 +239,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             id_format_str = '{:.0f} {:.0f} {:.0f} {:.0f} {}\n'
 
             for k in self.soft_delay_library.data:
-                data = self.soft_delay_library.data[k]
-                s = id_format_str.format(k, data[0], np.round(data[1] * 1e6), data[2], data[3])
+                delay_data = self.soft_delay_library.data[k]
+                s = id_format_str.format(k, delay_data[0], np.round(delay_data[1] * 1e6), delay_data[2], delay_data[3])
                 output_file.write(s)
             output_file.write('\n')
 
@@ -248,8 +252,8 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
             output_file.write(f'extension RF_SHIMS {tid}\n')
 
             for k in self.rf_shim_library.data:
-                data = self.rf_shim_library.data[k]
-                s = f'{k:.0f} {len(data) // 2:.0f}' + ''.join(f' {d:g}' for d in data) + '\n'
+                shim_data = self.rf_shim_library.data[k]
+                s = f'{k:.0f} {len(shim_data) // 2:.0f}' + ''.join(f' {d:g}' for d in shim_data) + '\n'
                 output_file.write(s)
             output_file.write('\n')
 
@@ -302,8 +306,12 @@ def write(self, file_name: str | Path, create_signature, remove_duplicates=True)
 
         return md5
 
+    return None
 
-def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=True) -> str | None:
+
+def write_v141(
+    self: Sequence, file_name: str | Path, create_signature: bool, remove_duplicates: bool = True
+) -> str | None:
     """
     Write the sequence data to the given filename using the open file format for MR sequences.
 
@@ -367,20 +375,18 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
 
         if len(self.definitions) != 0:
             output_file.write('[DEFINITIONS]\n')
-            keys = sorted(self.definitions.keys())
-            values = [self.definitions[k] for k in keys]
-            for block_counter in range(len(keys)):
-                output_file.write(f'{keys[block_counter]} ')
-                if isinstance(values[block_counter], str):
-                    output_file.write(values[block_counter] + ' ')
-                elif isinstance(values[block_counter], numbers.Real):
-                    output_file.write(f'{values[block_counter]:0.9g} ')
-                elif isinstance(values[block_counter], (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
-                    for i in range(len(values[block_counter])):
-                        if isinstance(values[block_counter][i], numbers.Real):
-                            output_file.write(f'{values[block_counter][i]:0.9g} ')
+            for key, value in sorted(self.definitions.items()):
+                output_file.write(f'{key} ')
+                if isinstance(value, str):
+                    output_file.write(value + ' ')
+                elif isinstance(value, (int, float, np.integer, np.floating)):
+                    output_file.write(f'{value:0.9g} ')
+                elif isinstance(value, (list, tuple, np.ndarray)):  # e.g. [FOV_x, FOV_y, FOV_z]
+                    for element in value:
+                        if isinstance(element, numbers.Real):
+                            output_file.write(f'{element:0.9g} ')
                         else:
-                            output_file.write(f'{values[block_counter][i]} ')
+                            output_file.write(f'{element} ')
                 else:
                     raise RuntimeError('Unsupported definition')
                 output_file.write('\n')
@@ -435,8 +441,8 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write('# ..      Hz/m       ..         ..          us\n')
             output_file.write('[GRADIENTS]\n')
             id_format_str = '{:.0f} {:12g} {:.0f} {:.0f} {:.0f}\n'  # Refer lines 20-21
-            keys = np.array(list(self.grad_library.data.keys()))
-            for k in keys[arb_grad_mask]:
+            grad_keys = np.array(list(self.grad_library.data.keys()))
+            for k in grad_keys[arb_grad_mask]:
                 s = id_format_str.format(
                     k,
                     self.grad_library.data[k][0],
@@ -451,9 +457,9 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write('# id amplitude rise flat fall delay\n')
             output_file.write('# ..      Hz/m   us   us   us    us\n')
             output_file.write('[TRAP]\n')
-            keys = np.array(list(self.grad_library.data.keys()))
+            grad_keys = np.array(list(self.grad_library.data.keys()))
             id_format_str = '{:2.0f} {:12g} {:3.0f} {:4.0f} {:3.0f} {:3.0f}\n'
-            for k in keys[trap_grad_mask]:
+            for k in grad_keys[trap_grad_mask]:
                 data = np.copy(self.grad_library.data[k])  # Make a copy to leave the original untouched
                 data[1:] = np.round(1e6 * data[1:])
                 """
@@ -573,3 +579,5 @@ def write_v141(self, file_name: str | Path, create_signature, remove_duplicates=
             output_file.write(f'Hash {md5}\n')
 
         return md5
+
+    return None

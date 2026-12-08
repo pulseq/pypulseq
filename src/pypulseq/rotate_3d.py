@@ -1,4 +1,3 @@
-import numbers
 from types import SimpleNamespace
 
 import numpy as np
@@ -14,14 +13,14 @@ from pypulseq.utils.tracing import trace, trace_enabled
 
 def _get_grad_abs_mag(grad: SimpleNamespace) -> float:
     if grad.type == 'trap':
-        return abs(grad.amplitude)
-    return np.max(np.abs(grad.waveform))
+        return float(abs(grad.amplitude))
+    return float(np.max(np.abs(grad.waveform)))
 
 
 def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) -> np.ndarray:
     """Convert the supported rotation representations to a 3x3 rotation matrix."""
     if isinstance(rotation, Rotation):
-        return rotation.as_matrix()
+        return np.asarray(rotation.as_matrix())
 
     rotation = np.asarray(rotation, dtype=float)
     if rotation.shape == (3, 3):
@@ -30,7 +29,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
     values = rotation.ravel()
     if values.size == 4:
         # Unit quaternion with the scalar component first [w, x, y, z]
-        return Rotation.from_quat(values, scalar_first=True).as_matrix()
+        return np.asarray(Rotation.from_quat(values, scalar_first=True).as_matrix())
 
     if values.size in (1, 2):
         phi = values[0]
@@ -42,7 +41,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
             if not -np.pi <= theta <= np.pi:
                 raise ValueError(f'Rotation angle theta ({theta:.2f}) is invalid. Must be within [-pi, pi] radians.')
             rot = rot * Rotation.from_euler('y', theta)
-        return rot.as_matrix()
+        return np.asarray(rot.as_matrix())
 
     raise ValueError(
         'The parameter `rotation` must be a 3x3 rotation matrix, a unit quaternion [w, x, y, z], '
@@ -51,7 +50,7 @@ def _rotation_to_matrix(rotation: np.ndarray | list | tuple | float | Rotation) 
 
 
 def rotate_3d(
-    *args: SimpleNamespace,
+    *args: SimpleNamespace | list[SimpleNamespace] | tuple[SimpleNamespace, ...],
     rotation: np.ndarray | list | tuple | float | Rotation,
     system: Opts | None = None,
 ) -> list[SimpleNamespace]:
@@ -99,18 +98,24 @@ def rotate_3d(
 
     rot_mat = _rotation_to_matrix(rotation)
 
-    events = block_to_events(*args)
-    if len(events) == 1 and isinstance(events[0], (list, tuple)):
-        events = events[0]  # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...)
+    # Allow nested calls, e.g. rotate_3d(rotate_3d(...), rotation=...), which pass the
+    # returned list of events as a single argument
+    flat_args: list[SimpleNamespace] = []
+    for arg in args:
+        if isinstance(arg, (list, tuple)):
+            flat_args.extend(arg)
+        else:
+            flat_args.append(arg)
+    events: tuple[SimpleNamespace | float | int | None, ...] = block_to_events(*flat_args)
 
     axes = ['x', 'y', 'z']
-    grads_in = {}
-    bypass = []
+    grads_in: dict[str, SimpleNamespace] = {}
+    bypass: list[SimpleNamespace] = []
     for event in events:
         if event is None:
             continue
-        if isinstance(event, numbers.Real):
-            bypass.append(make_delay(event))  # block_duration of a block passed as input
+        if isinstance(event, (int, float, np.integer, np.floating)):
+            bypass.append(make_delay(float(event)))  # block_duration of a block passed as input
             continue
         if getattr(event, 'type', None) not in ('grad', 'trap'):
             bypass.append(event)
@@ -125,9 +130,9 @@ def rotate_3d(
     fthresh = 1e-6
     thresh = fthresh * max((_get_grad_abs_mag(g) for g in grads_in.values()), default=0)
 
-    rotated_grads = []
+    rotated_grads: list[SimpleNamespace] = []
     for j, out_axis in enumerate(axes):
-        components = []
+        components: list[SimpleNamespace] = []
         for i, in_axis in enumerate(axes):
             if in_axis not in grads_in or abs(rot_mat[j, i]) < fthresh:
                 continue

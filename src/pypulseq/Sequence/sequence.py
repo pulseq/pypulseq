@@ -1,17 +1,11 @@
 import math
 import numbers
 from collections import OrderedDict
+from collections.abc import Iterable
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast, overload
 from warnings import warn
-
-try:
-    from typing import Self
-except ImportError:
-    from typing import TypeVar
-
-    Self = TypeVar('Self', bound='Sequence')
 
 import numpy as np
 from scipy.interpolate import PPoly
@@ -22,7 +16,7 @@ from pypulseq.calc_rf_power import calc_rf_power
 from pypulseq.check_timing import check_timing as ext_check_timing
 from pypulseq.check_timing import print_error_report
 from pypulseq.decompress_shape import decompress_shape
-from pypulseq.event_lib import EventLibrary
+from pypulseq.event_lib import EventData, EventLibrary
 from pypulseq.opts import Opts
 from pypulseq.Sequence import block
 from pypulseq.Sequence.block import get_block_gradients
@@ -42,6 +36,10 @@ from pypulseq.utils.seq_sound import seq_sound
 from pypulseq.utils.tracing import format_trace, trace, trace_enabled
 
 major, minor, revision = __version__.split('.')[:3]
+
+KSpaceTuple = tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]
+KSpaceResult = dict[str, Any] | KSpaceTuple
+TimeRange = tuple[float, float] | list[float]
 
 
 class Sequence:
@@ -82,12 +80,12 @@ class Sequence:
         # =========
         self.system = system
 
-        self.block_events = OrderedDict()
-        self.block_trace = OrderedDict()
+        self.block_events: dict[int, np.ndarray] = OrderedDict()
+        self.block_trace: dict[int, SimpleNamespace] = OrderedDict()
         self.use_block_cache = use_block_cache
-        self.block_cache = {}
+        self.block_cache: dict[int, SimpleNamespace] = {}
         self.next_free_block_ID = 1
-        self.definitions = {}
+        self.definitions: dict[str, float | int | list | np.ndarray | str | tuple] = {}
 
         self.rf_raster_time = self.system.rf_raster_time
         self.grad_raster_time = self.system.grad_raster_time
@@ -102,14 +100,14 @@ class Sequence:
         self.signature_type = ''
         self.signature_file = ''
         self.signature_value = ''
-        self.rf_id_to_name_map = {}
-        self.adc_id_to_name_map = {}
-        self.grad_id_to_name_map = {}
+        self.rf_id_to_name_map: dict[int, str] = {}
+        self.adc_id_to_name_map: dict[int, str] = {}
+        self.grad_id_to_name_map: dict[int, str] = {}
 
-        self.block_durations = {}
-        self.extension_numeric_idx = []
-        self.extension_string_idx = []
-        self.soft_delay_hints = {}
+        self.block_durations: dict[int, float] = {}
+        self.extension_numeric_idx: list[int] = []
+        self.extension_string_idx: list[str] = []
+        self.soft_delay_hints: dict[str, int] = {}
 
     def __str__(self) -> str:
         s = 'Sequence:'
@@ -124,7 +122,7 @@ class Sequence:
         s += '\nblock_events: ' + str(len(self.block_events))
         return s
 
-    def adc_times(self, time_range: list[float] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def adc_times(self, time_range: TimeRange | None = None) -> tuple[np.ndarray, np.ndarray]:
         """
         Return time points of ADC sampling points.
 
@@ -136,10 +134,11 @@ class Sequence:
             Contains frequency and phase offsets of each ADC object (not samples).
         """
         # Collect ADC timing data
-        t_adc = []
-        fp_adc = []
+        t_adc_parts: list[np.ndarray] = []
+        fp_adc_parts: list[list[float]] = []
 
-        curr_dur = 0
+        curr_dur = 0.0
+        blocks: Iterable[int]
         if time_range is None:
             blocks = self.block_events
         else:
@@ -162,18 +161,20 @@ class Sequence:
             block = self.get_block(block_counter)
 
             if block.adc is not None:
-                t_adc.append((np.arange(block.adc.num_samples) + 0.5) * block.adc.dwell + block.adc.delay + curr_dur)
-                fp_adc.append([block.adc.freq_offset, block.adc.phase_offset])
+                t_adc_parts.append(
+                    (np.arange(block.adc.num_samples) + 0.5) * block.adc.dwell + block.adc.delay + curr_dur
+                )
+                fp_adc_parts.append([block.adc.freq_offset, block.adc.phase_offset])
 
             curr_dur += self.block_durations[block_counter]
 
-        if t_adc == []:
+        if not t_adc_parts:
             # If there are no ADCs, make sure the output is the right shape
             t_adc = np.zeros(0)
             fp_adc = np.zeros((0, 2))
         else:
-            t_adc = np.concatenate(t_adc)
-            fp_adc = np.array(fp_adc)
+            t_adc = np.concatenate(t_adc_parts)
+            fp_adc = np.array(fp_adc_parts)
 
         return t_adc, fp_adc
 
@@ -196,14 +197,14 @@ class Sequence:
         pypulseq.make_soft_delay : Create soft delay events
         """
         # Remove None values from args
-        args = tuple(a for a in args if a is not None)
+        event_args = cast(tuple[SimpleNamespace, ...], tuple(a for a in args if a is not None))
 
         # If no args remain, return without doing anything
-        if not args:
+        if not event_args:
             return
 
         # Validate that no raw numeric values are passed directly by users
-        for arg in args:
+        for arg in event_args:
             if isinstance(arg, numbers.Real):
                 raise ValueError(
                     f'Raw numeric values are not allowed in add_block(). Use pp.make_delay({arg}) for delays.'
@@ -212,7 +213,7 @@ class Sequence:
         if trace_enabled():
             self.block_trace[self.next_free_block_ID] = SimpleNamespace(block=trace())
 
-        block.set_block(self, self.next_free_block_ID, *args)
+        block.set_block(self, self.next_free_block_ID, *event_args)
         self.next_free_block_ID += 1
 
     def calculate_gradient_spectrum(
@@ -220,7 +221,7 @@ class Sequence:
         max_frequency: float = 2000.0,
         window_width: float = 0.05,
         frequency_oversampling: float = 3.0,
-        time_range: list[float] | None = None,
+        time_range: TimeRange | None = None,
         plot: bool = True,
         combine_mode: str = 'max',
         use_derivative: bool = False,
@@ -297,7 +298,7 @@ class Sequence:
         calc_m2: bool = False,
         calc_m3: bool = False,
         n_dummy: int = 0,
-    ):
+    ) -> tuple[np.ndarray, ...]:
         """
         B-tensor calculator.
 
@@ -338,12 +339,36 @@ class Sequence:
         """
         return calc_moments_btensor(self, calc_b, calc_m1, calc_m2, calc_m3, n_dummy)
 
+    @overload
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        output_as_dict: Literal[False] = False,
+    ) -> KSpaceTuple: ...
+
+    @overload
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        output_as_dict: Literal[True] = True,
+    ) -> dict[str, Any]: ...
+
+    @overload
     def calculate_kspace(
         self,
         trajectory_delay: float | list[float] | np.ndarray = 0.0,
         gradient_offset: float | list[float] | np.ndarray = 0.0,
         output_as_dict: bool = False,
-    ) -> tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]:
+    ) -> KSpaceResult: ...
+
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        output_as_dict: bool = False,
+    ) -> KSpaceResult:
         """
         Calculates the k-space trajectory of the entire pulse sequence.
 
@@ -484,8 +509,9 @@ class Sequence:
                 )
 
         window_on = window_duration is not None and np.isfinite(window_duration)
+        window_duration_value = float(window_duration) if window_duration is not None else 0.0
         if window_on:
-            if window_duration <= 0:
+            if window_duration_value <= 0:
                 raise ValueError('window_duration must be > 0.')
             # (energy, rf_ms, duration) contribution of each block inside the window
             bookkeeping = []
@@ -541,7 +567,7 @@ class Sequence:
             if window_on:
                 bookkeeping.append((block_energy, block_ms, contrib_dur))
                 current_window_dur += contrib_dur
-                while current_window_dur > window_duration:
+                while current_window_dur > window_duration_value:
                     e0, ms0, d0 = bookkeeping[current_window_start]
                     total_energy -= e0
                     rf_ms -= ms0
@@ -551,8 +577,8 @@ class Sequence:
         if window_on:
             total_energy = total_energy_max
             # we divide here by the nominal window duration, which may lead to a slight overestimation
-            mean_pwr = total_energy / window_duration
-            rf_rms = np.sqrt(rf_ms_max / window_duration)
+            mean_pwr = total_energy / window_duration_value
+            rf_rms = np.sqrt(rf_ms_max / window_duration_value)
         else:
             mean_pwr = total_energy / dur if dur > 0 else np.nan
             rf_rms = np.sqrt(rf_ms / dur) if dur > 0 else np.nan
@@ -561,8 +587,8 @@ class Sequence:
 
     def calculate_pns(
         self,
-        hardware: SimpleNamespace,
-        time_range: list[float] | None = None,
+        hardware: SimpleNamespace | str,
+        time_range: TimeRange | None = None,
         do_plots: bool = True,
     ) -> tuple[bool, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -629,7 +655,7 @@ class Sequence:
 
         return is_ok, error_report
 
-    def duration(self) -> tuple[int, int, np.ndarray]:
+    def duration(self) -> tuple[float, int, np.ndarray]:
         """
         Returns the total duration of this sequence, and the total count of blocks and events.
 
@@ -644,7 +670,7 @@ class Sequence:
         """
         num_blocks = len(self.block_events)
         event_count = np.zeros(len(next(iter(self.block_events.values()))))
-        duration = 0
+        duration = 0.0
         for block_counter in self.block_events:
             event_count += self.block_events[block_counter] > 0
             duration += self.block_durations[block_counter]
@@ -730,7 +756,7 @@ class Sequence:
 
     import numpy as np
 
-    def find_block_by_time(self, t: float) -> int:
+    def find_block_by_time(self, t: float) -> int | None:
         """
         Find the index of the block containing time `t`.
 
@@ -811,10 +837,10 @@ class Sequence:
         """
         return block.get_block(self, block_index)
 
-    def get_definition(self, key: str) -> str:
+    def get_definition(self, key: str) -> float | int | list | np.ndarray | str | tuple:
         """
         Return value of the definition specified by the key. These definitions can be added manually or read from the
-        header of a sequence file defined in the sequence header. An empty array is returned if the key is not defined.
+        header of a sequence file defined in the sequence header. An empty string is returned if the key is not defined.
 
         See also `pypulseq.Sequence.sequence.Sequence.set_definition()`.
 
@@ -825,8 +851,8 @@ class Sequence:
 
         Returns
         -------
-        str
-            Definition identified by `key` if found, else returns ''.
+        float, int, list, np.ndarray, str or tuple
+            Value of the definition identified by `key` if found, else returns ''.
         """
         if key in self.definitions:
             return self.definitions[key]
@@ -898,8 +924,8 @@ class Sequence:
         self,
         trajectory_delay: float | list[float] | np.ndarray = 0,
         gradient_offset: float | list[float] | np.ndarray = 0,
-        time_range: list[float] | None = None,
-    ) -> list[PPoly]:
+        time_range: TimeRange | None = None,
+    ) -> list[PPoly | None]:
         """
         Get all gradient waveforms of the sequence in a piecewise-polynomial
         format (scipy PPoly). Gradient values can be accessed easily at one or
@@ -926,8 +952,9 @@ class Sequence:
             List of gradient waveforms for each of the gradient channels,
             expressed as scipy PPoly objects.
         """
-        if np.any(np.abs(trajectory_delay) > 100e-6):
-            raise Warning(f'Trajectory delay of {trajectory_delay * 1e6} us is suspiciously high')
+        trajectory_delay_array = np.asarray(trajectory_delay, dtype=float)
+        if np.any(np.abs(trajectory_delay_array) > 100e-6):
+            raise Warning(f'Trajectory delay of {trajectory_delay_array * 1e6} us is suspiciously high')
 
         total_duration = sum(self.block_durations.values())
 
@@ -935,24 +962,26 @@ class Sequence:
         ng = len(gw_data)
 
         # Gradient delay handling
-        if isinstance(trajectory_delay, numbers.Real):
-            gradient_delays = [trajectory_delay] * ng
+        if isinstance(trajectory_delay, (int, float, np.integer, np.floating)):
+            gradient_delays = [float(trajectory_delay)] * ng
         else:
-            assert len(trajectory_delay) == ng  # Need to have same number of gradient channels
-            gradient_delays = trajectory_delay
+            assert len(trajectory_delay_array) == ng  # Need to have same number of gradient channels
+            gradient_delays = list(trajectory_delay_array)
 
         # Gradient offset handling
-        if isinstance(gradient_offset, numbers.Real):
-            gradient_offset = [gradient_offset] * ng
+        if isinstance(gradient_offset, (int, float, np.integer, np.floating)):
+            gradient_offsets = [float(gradient_offset)] * ng
         else:
-            assert len(gradient_offset) == ng  # Need to have same number of gradient channels
+            gradient_offset_array = np.asarray(gradient_offset, dtype=float)
+            assert len(gradient_offset_array) == ng  # Need to have same number of gradient channels
+            gradient_offsets = list(gradient_offset_array)
 
         # Convert data to piecewise polynomials
-        gw_pp = []
+        gw_pp: list[PPoly | None] = []
         for j in range(ng):
             wave_cnt = gw_data[j].shape[1]
             if wave_cnt == 0:
-                if np.abs(gradient_offset[j]) <= eps:
+                if np.abs(gradient_offsets[j]) <= eps:
                     gw_pp.append(None)
                     continue
                 else:
@@ -971,8 +1000,8 @@ class Sequence:
             _temp2 = np.array(([gw[0, -1] + teps, gw[0, -1] + 2 * teps], [0, 0]))
             gw = np.hstack((_temp1, gw, _temp2))
 
-            if np.abs(gradient_offset[j]) > eps:
-                gw[1, :] += gradient_offset[j]
+            if np.abs(gradient_offsets[j]) > eps:
+                gw[1, :] += gradient_offsets[j]
 
             gw[1][gw[1] == -0.0] = 0.0
 
@@ -1149,15 +1178,15 @@ class Sequence:
 
     def paper_plot(
         self,
-        time_range: tuple[float] = (0, np.inf),
+        time_range: tuple[float, float] = (0, np.inf),
         line_width: float = 1.2,
-        axes_color: tuple[float] = (0.5, 0.5, 0.5),
+        axes_color: tuple[float, float, float] = (0.5, 0.5, 0.5),
         rf_color: str = 'black',
         gx_color: str = 'blue',
         gy_color: str = 'red',
-        gz_color: tuple[float] = (0, 0.5, 0.3),
+        gz_color: tuple[float, float, float] = (0, 0.5, 0.3),
         rf_plot: Literal['abs', 'real', 'imag'] = 'abs',
-    ):
+    ) -> None:
         """
         Plot sequence using paper-style formatting (minimalist, high-contrast layout).
 
@@ -1191,12 +1220,12 @@ class Sequence:
         label: str = '',
         show_blocks: bool = False,
         save: bool = False,
-        time_range=(0, np.inf),
+        time_range: tuple[float, float] = (0, np.inf),
         time_disp: str = 's',
         grad_disp: str = 'kHz/m',
         plot_now: bool = True,
         clear: bool = True,
-        overlay: SeqPlot = None,
+        overlay: SeqPlot | None = None,
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
@@ -1281,10 +1310,10 @@ class Sequence:
         # Initialize next free block ID
         self.next_free_block_ID = (max(self.block_events) + 1) if self.block_events else 1
 
-    def register_adc_event(self, event: EventLibrary) -> int:
+    def register_adc_event(self, event: SimpleNamespace) -> tuple[int, int]:
         return block.register_adc_event(self, event)
 
-    def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, int]:
+    def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[int]]:
         return block.register_grad_event(self, event)
 
     def register_label_event(self, event: SimpleNamespace) -> int:
@@ -1373,7 +1402,7 @@ class Sequence:
 
         return seq_copy
 
-    def rf_from_lib_data(self, lib_data: list, use: str = '') -> SimpleNamespace:
+    def rf_from_lib_data(self, lib_data: EventData, use: str = '') -> SimpleNamespace:
         """
         Construct RF object from `lib_data`.
 
@@ -1437,9 +1466,7 @@ class Sequence:
 
         return rf
 
-    def rf_times(
-        self, time_range: list[float] | None = None
-    ) -> tuple[list[float], np.ndarray, list[float], np.ndarray, np.ndarray]:
+    def rf_times(self, time_range: TimeRange | None = None) -> tuple[list[float], np.ndarray, list[float], np.ndarray]:
         """
         Return time points of excitations and refocusings.
 
@@ -1455,12 +1482,13 @@ class Sequence:
             Contains frequency and phase offsets of the excitation RF pulses
         """
         # Collect RF timing data
-        t_excitation = []
-        fp_excitation = []
-        t_refocusing = []
-        fp_refocusing = []
+        t_excitation: list[float] = []
+        fp_excitation_parts: list[list[float]] = []
+        t_refocusing: list[float] = []
+        fp_refocusing_parts: list[list[float]] = []
 
-        curr_dur = 0
+        curr_dur = 0.0
+        blocks: Iterable[int]
         if time_range is None:
             blocks = self.block_events
         else:
@@ -1497,20 +1525,20 @@ class Sequence:
                     'undefined',
                 ]:
                     t_excitation.append(curr_dur + t)
-                    fp_excitation.append([full_freq_offset, full_phase_offset])
+                    fp_excitation_parts.append([full_freq_offset, full_phase_offset])
                 elif block.rf.use == 'refocusing':
                     t_refocusing.append(curr_dur + t)
-                    fp_refocusing.append([full_freq_offset, full_phase_offset])
+                    fp_refocusing_parts.append([full_freq_offset, full_phase_offset])
 
             curr_dur += self.block_durations[block_counter]
 
         if len(t_excitation) != 0:
-            fp_excitation = np.array(fp_excitation).T
+            fp_excitation = np.array(fp_excitation_parts).T
         else:
             fp_excitation = np.empty((2, 0))
 
         if len(t_refocusing) != 0:
-            fp_refocusing = np.array(fp_refocusing).T
+            fp_refocusing = np.array(fp_refocusing_parts).T
         else:
             fp_refocusing = np.empty((2, 0))
 
@@ -1556,7 +1584,7 @@ class Sequence:
         value : int, list, np.ndarray, str or tuple
             Definition value.
         """
-        if key == 'FOV' and np.max(value) > 1:
+        if key == 'FOV' and np.max(np.asarray(value, dtype=float)) > 1:
             text = 'Definition FOV uses values exceeding 1 m. '
             text += 'New Pulseq interpreters expect values in units of meters.'
             warn(text)
@@ -1586,7 +1614,7 @@ class Sequence:
         self.extension_string_idx.append(extension_str)
         assert len(self.extension_numeric_idx) == len(self.extension_string_idx)
 
-    def apply_soft_delay(self, **kwargs):
+    def apply_soft_delay(self, **kwargs: float) -> None:
         """
         Apply soft delay values to modify block durations in the sequence.
 
@@ -1730,7 +1758,7 @@ class Sequence:
         """
         return ext_test_report_data(self)
 
-    def waveforms(self, append_RF: bool = False, time_range: list[float] | None = None) -> tuple[np.ndarray]:  # noqa: N803
+    def waveforms(self, append_RF: bool = False, time_range: TimeRange | None = None) -> list[np.ndarray]:  # noqa: N803
         """
         Decompress the entire gradient waveform. Returns gradient waveforms as a tuple of `np.ndarray` of
         `gradient_axes` (typically 3) dimensions. Each `np.ndarray` contains timepoints and the corresponding
@@ -1753,10 +1781,11 @@ class Sequence:
         else:
             shape_channels = len(grad_channels)
 
-        shape_pieces = [[] for _ in range(shape_channels)]
+        shape_pieces: list[list[np.ndarray]] = [[] for _ in range(shape_channels)]
         out_len = np.zeros(shape_channels)  # Last 'channel' is RF
 
-        curr_dur = 0
+        curr_dur = 0.0
+        blocks: Iterable[int]
         if time_range is None:
             blocks = self.block_events
         else:
@@ -1902,8 +1931,8 @@ class Sequence:
     def waveforms_and_times(
         self,
         append_RF: bool = False,  # noqa: N803
-        time_range: list[float] | None = None,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        time_range: TimeRange | None = None,
+    ) -> tuple[list[np.ndarray], np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
         Decompress the entire gradient waveform. Returns gradient waveforms as a tuple of `np.ndarray` of
         `gradient_axes` (typically 3) dimensions. Each `np.ndarray` contains timepoints and the corresponding
@@ -1978,7 +2007,7 @@ class Sequence:
 
         # Mark the ROTATIONS extension as required so readers without support for it fail
         if len(self.rotation_library.data) != 0:
-            required_extensions = self.get_definition('RequiredExtensions')
+            required_extensions = cast(str, self.get_definition('RequiredExtensions'))
             if 'ROTATIONS' not in required_extensions.split():
                 self.set_definition('RequiredExtensions', (required_extensions.strip() + ' ROTATIONS').strip())
 
@@ -1996,9 +2025,9 @@ class Sequence:
                 if trace_enabled():
                     trace = self.block_trace.get(last_block_id, None)
 
-                    if hasattr(trace, 'block'):
+                    if trace is not None and hasattr(trace, 'block'):
                         warn_msg += '\nLast block defined here:\n' + format_trace(trace.block)
-                    if hasattr(trace, 'g' + channel):
+                    if trace is not None and hasattr(trace, 'g' + channel):
                         warn_msg += f'\n`g{channel}` defined here:\n' + format_trace(getattr(trace, 'g' + channel))
 
                 warn(warn_msg, stacklevel=2)

@@ -52,7 +52,7 @@ def calc_ramp(
     if max_slew is None:
         max_slew = np.zeros(0)
 
-    def __inside_limits(grad, slew):
+    def __inside_limits(grad: np.ndarray, slew: np.ndarray) -> bool:
         if mode == 0:
             grad2 = np.sum(np.square(grad), axis=1)
             slew2 = np.sum(np.square(slew), axis=1)
@@ -62,9 +62,11 @@ def calc_ramp(
                 np.sum(np.max(np.abs(slew), axis=1) <= max_slew) == 3
             )
 
-        return ok
+        return bool(ok)
 
-    def __joinleft0(k0, k_end, use_points, g0, g_end):
+    def __joinleft0(
+        k0: np.ndarray, k_end: np.ndarray, use_points: int, g0: np.ndarray, g_end: np.ndarray
+    ) -> tuple[bool, np.ndarray]:
         if use_points == 0:
             g = np.stack((g0, (k_end - k0) / grad_raster, g_end)).T
             s = (g[:, 1:] - g[:, :-1]) / grad_raster
@@ -114,7 +116,9 @@ def calc_ramp(
                 kglsl = kglsl + h * hdirection / np.linalg.norm(hdirection)
                 k_left = kglsl
 
-        success, k = __joinright0(k_left, k_end, (k_left - k0) / grad_raster, g_end, use_points - 1)
+        success, k = __joinright0(
+            k0=k_left, k_end=k_end, use_points=use_points - 1, g0=(k_left - k0) / grad_raster, g_end=g_end
+        )
         if len(k) != 0:
             if len(k.shape) == 1:
                 k = k.reshape((len(k), 1))
@@ -126,7 +130,9 @@ def calc_ramp(
 
         return success, k_out_left
 
-    def __joinleft1(k0, k_end, use_points, g0, g_end):
+    def __joinleft1(
+        k0: np.ndarray, k_end: np.ndarray, use_points: int, g0: np.ndarray, g_end: np.ndarray
+    ) -> tuple[bool, np.ndarray]:
         if use_points == 0:
             g = np.stack((g0, (k_end - k0) / grad_raster, g_end))
             s = (g[:, 1:] - g[:, :-1]) / grad_raster
@@ -136,7 +142,7 @@ def calc_ramp(
 
             return success, k_out_left
 
-        k_left = np.zeros(3)
+        k_left: np.ndarray = np.zeros(3)
 
         dk = (k_end - k0) / (use_points + 1)
         kopt = k0 + dk
@@ -186,7 +192,9 @@ def calc_ramp(
 
         return success, k_out_left
 
-    def __joinright0(k0, k_end, use_points, g0, g_end):
+    def __joinright0(
+        k0: np.ndarray, k_end: np.ndarray, use_points: int, g0: np.ndarray, g_end: np.ndarray
+    ) -> tuple[bool, np.ndarray]:
         if use_points == 0:
             g = np.stack((g0, (k_end - k0) / grad_raster, g_end)).T
             s = (g[:, 1:] - g[:, :-1]) / grad_raster
@@ -254,7 +262,9 @@ def calc_ramp(
 
         return success, k_out_right
 
-    def __joinright1(k0, k_end, use_points, g0, g_end):
+    def __joinright1(
+        k0: np.ndarray, k_end: np.ndarray, use_points: int, g0: np.ndarray, g_end: np.ndarray
+    ) -> tuple[bool, np.ndarray]:
         if use_points == 0:
             g = np.stack((g0, (k_end - k0) / grad_raster, g_end))
             s = (g[:, 1:] - g[:, :-1]) / grad_raster
@@ -264,7 +274,7 @@ def calc_ramp(
 
             return success, k_out_right
 
-        k_right = np.zeros(3)
+        k_right: np.ndarray = np.zeros(3)
 
         dk = (k0 - k_end) / (use_points + 1)
         kopt = k_end + dk
@@ -318,9 +328,9 @@ def calc_ramp(
     # MAIN FUNCTION
     # =========
     if np.all(np.where(max_grad <= 0)):
-        max_grad = [system.max_grad]
+        max_grad = np.array([system.max_grad])
     if np.all(np.where(max_slew <= 0)):
-        max_slew = [system.max_slew]
+        max_slew = np.array([system.max_slew])
 
     if oversampling:
         grad_raster = 0.5 * system.grad_raster_time
@@ -339,11 +349,11 @@ def calc_ramp(
     k0 = k0[:, 1]
     k_end = k_end[:, 0]
 
-    success = 0
+    success = False
     k_out = np.zeros((3, 0))
     use_points = 0
 
-    while success == 0 and use_points <= max_points:
+    while not success and use_points <= max_points:
         if mode == 0:
             if np.linalg.norm(g0) > max_grad or np.linalg.norm(g_end) > max_grad:
                 break

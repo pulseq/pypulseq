@@ -41,7 +41,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def safe_example_hw():
+def safe_example_hw() -> SimpleNamespace:
     # function hw = safe_example_hw()
     #
     # SAFE model parameters for EXAMPLE scanner hardware (not a real scanner).
@@ -87,7 +87,7 @@ def safe_example_hw():
     return hw
 
 
-def safe_example_gwf():
+def safe_example_gwf() -> tuple[np.ndarray, np.ndarray, float]:
     # function function [gwf, rf, dt] = safe_example_gwf()
     # Waveform with some frequency matching by Filip Szczepankiewicz.
     #
@@ -189,7 +189,7 @@ def safe_example_gwf():
     return gwf, rf, dt
 
 
-def safe_hw_check(hw):
+def safe_hw_check(hw: SimpleNamespace) -> None:
     # function safe_hw_check(hw)
     #
     # Make sure that all is well with the hardware configuration.
@@ -214,15 +214,17 @@ def safe_hw_check(hw):
                 raise ValueError(f"'{axn}.{par}' missing in hardware specification")
 
 
-def safe_longest_time_const(hw):
+def safe_longest_time_const(hw: SimpleNamespace) -> float:
     # function ltau = safe_longest_time_const(hw)
     # Get the longest time constant. Can be used to estimate the size of zero
     # padding.
 
-    return max([hw.x.tau1, hw.x.tau2, hw.x.tau3, hw.y.tau1, hw.y.tau2, hw.y.tau3, hw.z.tau1, hw.z.tau2, hw.z.tau3])
+    return float(
+        max([hw.x.tau1, hw.x.tau2, hw.x.tau3, hw.y.tau1, hw.y.tau2, hw.y.tau3, hw.z.tau1, hw.z.tau2, hw.z.tau3])
+    )
 
 
-def safe_pns_model(dgdt, dt, hw):
+def safe_pns_model(dgdt: np.ndarray, dt: float, hw: SimpleNamespace) -> np.ndarray:
     # function stim = safe_pns_model(dgdt, dt, hw)
     #
     # dgdt (nx3) is in T/m/s
@@ -247,7 +249,7 @@ def safe_pns_model(dgdt, dt, hw):
 
     stim = (stim1 + stim2 + stim3) / hw.stim_limit * hw.g_scale * 100
 
-    return stim
+    return np.asarray(stim)
 
     # Not sure where something goes awry, probably in the lowpass filter, but
     # compared to the Siemens simulator we are exactly a factor of pi off, so
@@ -261,7 +263,7 @@ def safe_pns_model(dgdt, dt, hw):
     # validating that the updated code is accurate. - FSz
 
 
-def safe_tau_lowpass(dgdt, tau, dt, eps=1e-16):
+def safe_tau_lowpass(dgdt: np.ndarray, tau: float, dt: float, eps: float = 1e-16) -> np.ndarray:
     # function fw = safe_tau_lowpass(dgdt, tau, dt)
     #
     # Apply a RC lowpass filter with time constant tau = RC to data with sampling
@@ -286,7 +288,9 @@ def safe_tau_lowpass(dgdt, tau, dt, eps=1e-16):
     return alpha * np.convolve(dgdt, filt)[: dgdt.shape[0]]
 
 
-def safe_gwf_to_pns(gwf, rf, dt, hw, do_padding=True):
+def safe_gwf_to_pns(
+    gwf: np.ndarray, rf: np.ndarray, dt: float, hw: SimpleNamespace, do_padding: bool = True
+) -> tuple[np.ndarray, SimpleNamespace]:
     # function [pns, res] = safe_gwf_to_pns(gwf, rf, dt, hw, doPadding)
     #
     # gwf (nx3) in T/m
@@ -336,7 +340,7 @@ def safe_gwf_to_pns(gwf, rf, dt, hw, do_padding=True):
     return pns, res
 
 
-def safe_plot(pns, dt=None, envelope=True, envelope_points=500):
+def safe_plot(pns: np.ndarray, dt: float | None = None, envelope: bool = True, envelope_points: int = 500) -> None:
     # function h = safe_plot(pns, dt)
     # pns is relative PNS waveform (nx3)
     # dt is time step size in seconds.
@@ -370,8 +374,8 @@ def safe_plot(pns, dt=None, envelope=True, envelope_points=500):
 
     plt.plot(t, pns[:, 0], 'r-', t, pns[:, 1], 'g-', t, pns[:, 2], 'b-', t, pnsnorm, 'k-')
 
-    plt.ylim([0, 120])
-    plt.xlim([min(t), max(t)])
+    plt.ylim(0, 120)
+    plt.xlim(min(t), max(t))
 
     plt.title(f'Predicted PNS ({max(pnsnorm):0.0f}%)')
 
@@ -391,7 +395,7 @@ def safe_plot(pns, dt=None, envelope=True, envelope_points=500):
     )
 
 
-def safe_example():
+def safe_example() -> None:
     # Load an example gradient waveform
     [gwf, rf, dt] = safe_example_gwf()
 
@@ -405,7 +409,7 @@ def safe_example():
     # safe_hw_verify(hw)
 
     # Predict PNS levels
-    pns, _ = safe_gwf_to_pns(gwf, rf, dt, hw, 1)
+    pns, _ = safe_gwf_to_pns(gwf, rf, dt, hw, True)
 
     # Plot some results
     safe_plot(pns, dt)

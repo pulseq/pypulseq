@@ -1,4 +1,3 @@
-import numbers
 from types import SimpleNamespace
 
 import numpy as np
@@ -121,7 +120,7 @@ def make_soft_delay(
         raise ValueError("Parameter 'factor' must be finite.")
     if factor == 0:
         raise ValueError("Parameter 'factor' cannot be zero (would make duration calculation undefined).")
-    if numID is not None and (not isinstance(numID, numbers.Integral) or isinstance(numID, bool) or numID < 0):
+    if numID is not None and (not isinstance(numID, (int, np.integer)) or isinstance(numID, bool) or numID < 0):
         raise ValueError("Parameter 'numID' must be a non-negative integer or None.")
 
     soft_delay.type = 'soft_delay'

@@ -1,22 +1,28 @@
-from typing import Literal
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 
 from pypulseq import eps
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 
 def paper_plot(
-    seq,
-    time_range: tuple[float] = (0, np.inf),
+    seq: Sequence,
+    time_range: tuple[float, float] = (0, np.inf),
     line_width: float = 1.2,
-    axes_color: tuple[float] = (0.5, 0.5, 0.5),
+    axes_color: tuple[float, float, float] = (0.5, 0.5, 0.5),
     rf_color: str = 'black',
     gx_color: str = 'blue',
     gy_color: str = 'red',
-    gz_color: tuple[float] = (0, 0.5, 0.3),
+    gz_color: tuple[float, float, float] = (0, 0.5, 0.3),
     rf_plot: Literal['abs', 'real', 'imag'] = 'abs',
-):
+) -> None:
     """
     Plot sequence using paper-style formatting (minimalist, high-contrast layout).
 
@@ -52,13 +58,13 @@ def paper_plot(
     if wave_data[0].size + wave_data[1].size + wave_data[2].size:
         gwm = np.max(np.abs(np.concatenate(wave_data[:3], axis=1)), axis=1)
     else:
-        gwm = (-eps, eps)
+        gwm = np.array([-eps, eps])
     if t_adc.size:
         gwm[0] = max(gwm[0], t_adc[-1])
     if wave_data[3].size:
         rfm = np.max(np.abs(wave_data[3]), axis=1)
     else:
-        rfm = (-eps, eps)
+        rfm = np.array([-eps, eps])
 
     # Handle complex RF
     if rf_plot == 'real':
@@ -86,9 +92,9 @@ def paper_plot(
     spec = fig.add_gridspec(nrows=4, ncols=1, hspace=0.0)
     axes = []
 
-    def format_axis(ax, xlim, ylim):
-        ax.set_xlim(xlim)
-        ax.set_ylim(ylim)
+    def format_axis(ax: Axes, xlim: list[float], ylim: list[float]) -> None:
+        ax.set_xlim(*xlim)
+        ax.set_ylim(*ylim)
         ax.set_xticks([])
         ax.set_yticks([])
         ax.set_facecolor('white')
