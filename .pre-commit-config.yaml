@@ -26,14 +26,14 @@ repos:
       files: examples/.*\.ipynb$
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.14
+    rev: v0.16.3
     hooks:
       - id: ruff # linter
         args: [--fix]
       - id: ruff-format # formatter
 
   - repo: https://github.com/crate-ci/typos
-    rev: v1.43.0
+    rev: v1.49.0
     hooks:
       - id: typos
         args: [] # empty, to remove write-changes from the default arguments.
@@ -41,7 +41,7 @@ repos:
   
   - repo: https://github.com/codespell-project/codespell
     # Configuration for codespell is in pyproject.toml
-    rev: v2.4.1
+    rev: v2.4.3
     hooks:
     - id: codespell
       additional_dependencies:

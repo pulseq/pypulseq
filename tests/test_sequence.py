@@ -9,8 +9,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pypulseq as pp
 import pytest
-from _pytest.python_api import ApproxBase
 from pypulseq import Sequence
+
+if hasattr(pytest, 'Approx'):
+    ApproxBase = pytest.Approx  # public since pytest 9.2
+else:
+    from _pytest.python_api import ApproxBase  # older pytest
 
 expected_output_path = Path(__file__).parent / 'expected_output'
 
@@ -20,6 +24,9 @@ class Approx(ApproxBase):
     Extension of pytest.approx that also handles approximate equality
     recursively within dicts, lists, tuples, and SimpleNamespace
     """
+
+    def __init__(self, expected, rel=None, abs=None, nan_ok=False):  # noqa: A002
+        super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 
     def __repr__(self):
         return str(self.expected)
@@ -45,6 +52,8 @@ class Approx(ApproxBase):
             return True
         elif isinstance(self.expected, SimpleNamespace):
             return actual.__dict__ == Approx(self.expected.__dict__, rel=self.rel, abs=self.abs, nan_ok=self.nan_ok)
+        elif isinstance(self.expected, (str, bytes, bool, type(None))):
+            return actual == self.expected
         else:
             return actual == pytest.approx(self.expected, rel=self.rel, abs=self.abs, nan_ok=self.nan_ok)
 
@@ -76,6 +85,8 @@ class Approx(ApproxBase):
             return Approx(self.expected.__dict__, rel=self.rel, abs=self.abs, nan_ok=self.nan_ok)._repr_compare(
                 actual.__dict__
             )
+        elif isinstance(self.expected, (str, bytes, bool, type(None))):
+            return [f'Values do not match: {actual!r} != {self.expected!r}']
         else:
             return pytest.approx(self.expected, rel=self.rel, abs=self.abs, nan_ok=self.nan_ok)._repr_compare(actual)
 
@@ -253,6 +264,26 @@ def seq6():
     return seq
 
 
+# Basic GRE sequence with RF shim (following MATLAB demoSeq/writeGRE_rfShim.m: no shim in the first repetition)
+def seq_rf_shim():
+    seq = Sequence()
+    n_rep = 4
+
+    for r in range(n_rep):
+        rf = pp.make_block_pulse(math.pi / 8, duration=1e-3)
+        if r == 0:
+            seq.add_block(rf)
+        else:
+            seq.add_block(rf, pp.make_rf_shim([1, np.exp(1j * 2 * np.pi / n_rep * r)]))
+        seq.add_block(pp.make_trapezoid('x', area=-500), pp.make_trapezoid('y', area=-500 + r * 250))
+        seq.add_block(
+            pp.make_trapezoid('x', area=1000, duration=10e-3),
+            pp.make_adc(num_samples=100, duration=10e-3),
+        )
+
+    return seq
+
+
 # Dummy seq ending with [TRAP] section
 def seq_trap_only():
     seq = Sequence()
@@ -277,6 +308,20 @@ def seq_ext_only():
     return seq
 
 
+# Dummy seq with oversampled arbitrary gradients (time shape ID -1), two of which are identical after rounding
+def seq_oversampled_grad():
+    seq = Sequence()
+    waveform = 10000 * np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+    seq.add_block(pp.make_arbitrary_grad('x', waveform, first=0, last=0, oversampling=True))
+    seq.add_block(pp.make_arbitrary_grad('x', waveform * 1.0000001, first=0, last=0, oversampling=True))
+    seq.add_block(
+        pp.make_arbitrary_grad('y', -waveform, first=0, last=0, oversampling=True),
+        pp.make_arbitrary_grad('z', waveform, first=0, last=0, oversampling=True),
+    )
+
+    return seq
+
+
 # List of all sequence functions that will be tested with the test functions below.
 sequence_zoo = [
     seq_make_gauss_pulses,
@@ -288,9 +333,11 @@ sequence_zoo = [
     seq4,
     seq5,
     seq6,
+    seq_rf_shim,
     seq_trap_only,
     seq_adc_only,
     seq_ext_only,
+    seq_oversampled_grad,
 ]
 
 
@@ -302,6 +349,7 @@ seq_examples = [
     'write_gre_label_softdelay',
     'write_haste',
     'write_radial_gre',
+    'write_radial_gre_rot',
     'write_tse',
     'write_epi',
     'write_epi_label',
@@ -332,6 +380,42 @@ def make_test_func(example):
 
 for example in seq_examples:
     sequence_zoo.append(make_test_func(example))
+
+
+def test_remove_duplicates_oversampled_grad():
+    seq = seq_oversampled_grad()
+    seq_dedup = seq.remove_duplicates()
+
+    # The oversampling sentinel time_id = -1 is not a shape library ID and must survive deduplication
+    for grad_id, data in seq_dedup.grad_library.data.items():
+        if seq_dedup.grad_library.type[grad_id] == 'g':
+            assert data[4] == -1
+
+    # Blocks 1 and 2 differ only in the 7th digit of the amplitude and must be merged into one gradient event
+    assert seq.block_events[1][2] != seq.block_events[2][2]
+    assert seq_dedup.block_events[1][2] == seq_dedup.block_events[2][2]
+    assert len(seq_dedup.grad_library.data) == len(seq.grad_library.data) - 1
+
+    # Deduplicated gradients keep their timing
+    gx = seq_dedup.get_block(1).gx
+    assert gx.shape_dur == pytest.approx(seq.get_block(1).gx.shape_dur)
+    ok, errors = seq_dedup.check_timing()
+    assert ok, errors
+
+
+def test_calculate_kspace_numpy_scalar_args():
+    # Numpy scalars are accepted for trajectory_delay and gradient_offset
+    seq = pp.Sequence()
+    seq.add_block(pp.make_trapezoid('x', area=1000, duration=1e-3))
+    seq.add_block(pp.make_delay(1e-3))
+
+    expected = seq.calculate_kspace(trajectory_delay=0, gradient_offset=0)
+    actual = seq.calculate_kspace(trajectory_delay=np.int64(0), gradient_offset=np.int32(0))
+    for a, b in zip(actual, expected, strict=True):
+        if isinstance(a, np.ndarray):
+            np.testing.assert_allclose(a, b)
+        else:
+            assert a == b
 
 
 # Main Sequence test class
@@ -370,10 +454,70 @@ class TestSequence:
 
     # Test sequence.test_report() method
     def test_test_report(self, seq_func):
-        if seq_func.__name__ in seq_examples or seq_func.__name__ in ['seq2', 'seq3', 'seq4', 'seq5', 'seq6']:
+        if seq_func.__name__ in seq_examples or seq_func.__name__ in [
+            'seq2',
+            'seq3',
+            'seq4',
+            'seq5',
+            'seq6',
+            'seq_rf_shim',
+        ]:
             report = TestSequence.seq.test_report()
             assert isinstance(report, str), 'test_report() did not return a string'
             assert len(report) > 0, 'test_report() returned an empty string'
+
+    # Test sequence.test_report_dict() method
+    def test_test_report_dict(self, seq_func):
+        if seq_func.__name__ in seq_examples or seq_func.__name__ in [
+            'seq2',
+            'seq3',
+            'seq4',
+            'seq5',
+            'seq6',
+            'seq_rf_shim',
+        ]:
+            data = TestSequence.seq.test_report_dict()
+
+            # Check return type
+            assert isinstance(data, dict), 'test_report_dict() did not return a dict'
+
+            # Check required keys exist
+            required_keys = [
+                'num_blocks',
+                'event_count',
+                'duration',
+                'TE',
+                'TR',
+                'flip_angles_deg',
+                'unique_k_positions',
+                'max_gradient',
+                'max_slew_rate',
+                'timing_ok',
+                'timing_error_report',
+            ]
+            for key in required_keys:
+                assert key in data, f'test_report_dict() missing required key: {key}'
+
+            # Check event_count structure
+            assert isinstance(data['event_count'], dict), 'event_count should be a dict'
+            for event_key in ['rf', 'gx', 'gy', 'gz', 'adc', 'delay']:
+                assert event_key in data['event_count'], f'event_count missing key: {event_key}'
+
+            # Check max_gradient structure
+            assert isinstance(data['max_gradient'], dict), 'max_gradient should be a dict'
+            for grad_key in ['per_channel_Hz_m', 'per_channel_mT_m', 'absolute_Hz_m', 'absolute_mT_m']:
+                assert grad_key in data['max_gradient'], f'max_gradient missing key: {grad_key}'
+
+            # Check max_slew_rate structure
+            assert isinstance(data['max_slew_rate'], dict), 'max_slew_rate should be a dict'
+            for slew_key in ['per_channel_Hz_m_s', 'per_channel_T_m_s', 'absolute_Hz_m_s', 'absolute_T_m_s']:
+                assert slew_key in data['max_slew_rate'], f'max_slew_rate missing key: {slew_key}'
+
+            # Check types of key values
+            assert isinstance(data['num_blocks'], int), 'num_blocks should be an int'
+            assert isinstance(data['duration'], (int, float)), 'duration should be numeric'
+            assert isinstance(data['timing_ok'], bool), 'timing_ok should be a bool'
+            assert isinstance(data['timing_error_report'], list), 'timing_error_report should be a list'
 
     # Test whether the sequence is the approximately the same after writing a .seq
     # file and reading it back in.
@@ -395,6 +539,10 @@ class TestSequence:
 
         # Clean up written sequence file
         output_filename.unlink()
+
+        # Test that the signature is described in the same way after write and after read
+        assert seq.signature_file == 'text'
+        assert (seq2.signature_type, seq2.signature_file) == (seq.signature_type, seq.signature_file)
 
         # Test for approximate equality of all blocks
         assert list(seq2.block_events.keys()) == list(seq.block_events.keys()), 'Sequence block IDs are not identical'
@@ -423,7 +571,10 @@ class TestSequence:
             assert a.c[0] == Approx(b.c[0], abs=1e2, rel=1e-3), (
                 f'First-order coefficients of piecewise-polynomial gradient waveform for channel {channel} do not match'
             )
-            assert a.c[1] == Approx(b.c[1], abs=1e-5, rel=1e-5), (
+            # Rotation quaternions are stored with %g precision in the .seq file, which slightly
+            # amplifies rounding differences in the rotated (physical) gradient waveforms
+            c1_rel = 1e-4 if seq_func.__name__ in ['write_radial_gre_rot'] else 1e-5
+            assert a.c[1] == Approx(b.c[1], abs=1e-5, rel=c1_rel), (
                 f'Zero-order coefficients of piecewise-polynomial gradient waveform for channel {channel} do not match'
             )
 
@@ -435,7 +586,9 @@ class TestSequence:
             #     block_compare.rf.use = block_orig.rf.use
 
         # Test for approximate equality of kspace calculation
-        assert seq2.calculate_kspace() == Approx(seq.calculate_kspace(), abs=1e-1, nan_ok=True)
+        assert seq2.calculate_kspace(output_as_dict=True) == Approx(
+            seq.calculate_kspace(output_as_dict=True), abs=1e-1, nan_ok=True
+        )
 
         # Test whether labels are the same
         labels_seq = seq.evaluate_labels(evolution='blocks')
@@ -465,7 +618,15 @@ class TestSequence:
         assert len(seq2.block_events) == len(seq.block_events)
 
     def test_writeread_v141(self, seq_func, tmp_path):
-        if seq_func.__name__ not in ['seq6', 'write_gre_label_softdelay']:  # soft delay not supported in v141
+        # soft delays (seq6, write_gre_label_softdelay), oversampled gradients (seq_oversampled_grad)
+        # and the rotation extension (write_radial_gre_rot) are not supported in v141
+        if seq_func.__name__ not in [
+            'seq6',
+            'write_gre_label_softdelay',
+            'seq_oversampled_grad',
+            'write_radial_gre_rot',
+            'seq_rf_shim',
+        ]:
             seq_name = str(seq_func.__name__)
             output_filename = tmp_path / (seq_name + '.seq')
 
@@ -524,7 +685,9 @@ class TestSequence:
                         block_compare.rf.center = block_orig.rf.center
 
             # Test for approximate equality of kspace calculation
-            assert seq2.calculate_kspace() == Approx(seq.calculate_kspace(), abs=1e-1, nan_ok=True)
+            assert seq2.calculate_kspace(output_as_dict=True) == Approx(
+                seq.calculate_kspace(output_as_dict=True), abs=1e-1, nan_ok=True
+            )
 
             # Test whether labels are the same
             labels_seq = seq.evaluate_labels(evolution='blocks')
@@ -567,7 +730,9 @@ class TestSequence:
             )
 
         # Test for approximate equality of kspace calculation
-        assert seq2.calculate_kspace() == Approx(seq.calculate_kspace(), abs=1e-6, nan_ok=True)
+        assert seq2.calculate_kspace(output_as_dict=True) == Approx(
+            seq.calculate_kspace(output_as_dict=True), abs=1e-6, nan_ok=True
+        )
 
         # Test whether labels are the same
         labels_seq = seq.evaluate_labels(evolution='blocks')
