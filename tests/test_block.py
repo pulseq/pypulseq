@@ -422,3 +422,38 @@ def test_get_block_oversampled_grad():
 
 
 # TODO: Add other block functionality tests
+
+
+def test_rf_use_is_part_of_event_identity():
+    seq = pp.Sequence()
+    rf_saturation = pp.make_sinc_pulse(flip_angle=np.pi / 2, duration=1e-3, use='saturation')
+    rf_excitation = pp.make_sinc_pulse(flip_angle=np.pi / 2, duration=1e-3, use='excitation')
+
+    seq.add_block(rf_saturation)
+    seq.add_block(rf_excitation)
+
+    rf_ids = [seq.block_events[block][1] for block in sorted(seq.block_events)]
+    assert rf_ids[0] != rf_ids[1]
+    assert len(seq.rf_library.data) == 2
+    assert [seq.get_block(block).rf.use for block in sorted(seq.block_events)] == ['saturation', 'excitation']
+    assert len(seq.rf_times()[0]) == 1
+
+
+def test_rf_use_survives_write_read_duplicate_removal(tmp_path):
+    seq = pp.Sequence()
+    rf_saturation = pp.make_sinc_pulse(flip_angle=np.pi / 2, duration=1e-3, use='saturation')
+    rf_excitation = pp.make_sinc_pulse(flip_angle=np.pi / 2, duration=1e-3, use='excitation')
+    seq.add_block(rf_saturation)
+    seq.add_block(rf_excitation)
+
+    path = tmp_path / 'rf_use.seq'
+    seq.write(str(path))
+
+    seq_read = pp.Sequence()
+    seq_read.read(str(path))
+
+    rf_ids = [seq_read.block_events[block][1] for block in sorted(seq_read.block_events)]
+    assert rf_ids[0] != rf_ids[1]
+    assert len(seq_read.rf_library.data) == 2
+    assert [seq_read.get_block(block).rf.use for block in sorted(seq_read.block_events)] == ['saturation', 'excitation']
+    assert len(seq_read.rf_times()[0]) == 1
