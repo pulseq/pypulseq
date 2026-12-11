@@ -294,7 +294,8 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
             self.set_definition('BlockDurationRaster', self.block_duration_raster)
 
         # Scan through RF objects
-        self.rf_library.type = dict.fromkeys(self.rf_library.type.keys(), 'u')
+        for i in self.rf_library.data:
+            self.rf_library.set_type(i, 'u')
         for i in self.rf_library.data:
             d = self.rf_library.data[i]
             rf = self.rf_from_lib_data(
@@ -358,7 +359,8 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
         # this needs to be done on the level of the libraries, because get_block will fail
 
         # Scan though the RFs and add center, freq_ppm, phase_ppm and use fields
-        self.rf_library.type = dict.fromkeys(self.rf_library.type.keys(), 'u')
+        for i in self.rf_library.data:
+            self.rf_library.set_type(i, 'u')
         for i in self.rf_library.data:
             # Use goes into the type field, and this is done separately
             d = self.rf_library.data[i]
@@ -460,12 +462,12 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
             flip_deg = np.abs(np.sum(rf.signal[:-1] * (rf.t[1:] - rf.t[:-1]))) * 360
             offresonance_ppm = 1e6 * rf.freq_offset / self.system.B0 / self.system.gamma
             if flip_deg < 90.01:  # Add 0.01 degree to account for rounding errors encountered in very short RF pulses
-                self.rf_library.type[k] = 'e'
+                self.rf_library.set_type(k, 'e')
             else:
                 if rf.shape_dur > 6e-3 and -3.5 <= offresonance_ppm <= -3.4:  # Approx -3.45
-                    self.rf_library.type[k] = 's'  # Saturation (fat-sat)
+                    self.rf_library.set_type(k, 's')  # Saturation (fat-sat)
                 else:
-                    self.rf_library.type[k] = 'r'
+                    self.rf_library.set_type(k, 'r')
             self.rf_library.data[k] = lib_data
 
             # Clear block cache for all blocks that contain the modified RF event
