@@ -7,7 +7,6 @@ gradient raster interval is forced and a warning is issued.
 """
 
 import copy
-import warnings
 
 import numpy as np
 import pypulseq as pp
@@ -176,21 +175,34 @@ def test_tiny_nonzero_boundary_is_zeroed_silently():
     assert wave[1, i[0]] == 0
 
 
-def test_oversampled_grads_separated_by_gap():
-    # The waveform pieces of oversampled arbitrary gradients start and end half a raster interval inside the event
-    # (without the 'first' and 'last' samples), so the inserted zeros fall on the actual event boundaries.
+def test_oversampled_grads_with_zero_endpoints_separated_by_gap():
+    # The 'first' and 'last' points of oversampled gradients are part of the waveform, so no ramps are forced
     waveform = A * np.array([1, 2, 3, 4, 5, 4, 3, 2, 1]) / 5
     grad = pp.make_arbitrary_grad(channel='x', waveform=waveform, first=0, last=0, oversampling=True, system=SYSTEM)
     gap = 1e-3
     seq = _sequence(grad, pp.make_delay(gap), grad)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore')  # Whether a warning is issued here is not part of this test
+    wave = seq.waveforms()[0]  # Must not warn
+
+    t1 = np.concatenate(([0], grad.tt, [grad.shape_dur]))
+    g1 = np.concatenate(([0], waveform, [0]))
+    np.testing.assert_allclose(wave, [np.concatenate((t1, grad.shape_dur + gap + t1)), np.concatenate((g1, g1))])
+
+
+def test_oversampled_grad_nonzero_last_before_gap():
+    grad = pp.make_arbitrary_grad(
+        channel='x', waveform=np.full(9, A), first=0, last=A, oversampling=True, system=SYSTEM
+    )
+    seq = _sequence(grad, pp.make_delay(1e-3), _trapezoid())
+
+    with pytest.warns(UserWarning, match=RAMP_DOWN):
         wave = seq.waveforms()[0]
 
-    assert np.all(np.diff(wave[0]) > 0)
+    # The 'last' point is kept at the end of the gradient, followed by the forced ramp-down
     t_end = grad.shape_dur
-    np.testing.assert_allclose(np.interp([t_end, t_end + gap / 2, t_end + gap], *wave), 0, atol=1e-9)
+    i = np.flatnonzero(np.isclose(wave[0], t_end))
+    assert len(i) == 1
+    np.testing.assert_allclose(wave[:, i[0] : i[0] + 2], [[t_end, t_end + DT / 2], [A, 0]])
 
 
 def test_calculate_kspace_adc_trajectory(tmp_path):

@@ -1807,6 +1807,18 @@ class Sequence:
                                     ]
                                 )
                             )
+                        elif abs(grad.tt[0] / self.grad_raster_time - 0.5) < 1e-6:
+                            # Oversampled arbitrary gradient: its first sample is on the half raster (an extended
+                            # trapezoid always starts on a raster edge), add the first and last points
+                            out_len[j] += len(grad.tt) + 2
+                            shape_pieces[j].append(
+                                np.array(
+                                    [
+                                        curr_dur + grad.delay + np.concatenate(([0], grad.tt, [grad.shape_dur])),
+                                        np.concatenate(([grad.first], grad.waveform, [grad.last])),
+                                    ]
+                                )
+                            )
                         else:  # Extended trapezoid
                             out_len[j] += len(grad.tt)
                             shape_pieces[j].append(
