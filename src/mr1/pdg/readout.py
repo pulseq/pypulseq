@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from mr1.pdg._func import PerSample, jvp, per_sample
+from mr1._func import PerSample, jvp, per_sample
 from mr1.pdg.data import Voxels
 
 if TYPE_CHECKING:

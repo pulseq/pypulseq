@@ -16,7 +16,7 @@ import ismrmrd
 import numpy as np
 import torch
 from mr2.data import AcqIdx, AcqInfo, KHeader, KTrajectory, SpatialDimension
-from mr2.data.acq_filters import is_image_acquisition
+from mr2.data.acq_filters import DEFAULT_IGNORE_FLAGS, is_image_acquisition
 from mr2.data.enums import AcqFlags
 from mr2.data.KData import KDIM_SORT_LABELS, OTHER_LABELS
 
@@ -89,6 +89,10 @@ def _flags(state: Mapping[str, int]) -> int:
 
 def _accepts(criterion: AcquisitionFilter, labels: Mapping[str, torch.Tensor], n: int) -> list[bool]:
     """Apply an mr2 acquisition filter to `n` acquisitions with these labels."""
+    if criterion is is_image_acquisition:
+        if 'flags' not in labels:
+            return [True] * n
+        return (labels['flags'].bitwise_and(DEFAULT_IGNORE_FLAGS.value) == 0).tolist()
     fields = {'k1': 'kspace_encode_step_1', 'k2': 'kspace_encode_step_2'}
     accepted = []
     for i in range(n):

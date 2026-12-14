@@ -114,13 +114,11 @@ def simulate_pools(
 
     rf = torch.zeros(steps, dtype=torch.complex128)
     *_, pulse_shapes = lowering.pulses(timing, seq.larmor_frequency, None)
-    rotation, counts = pulse_shapes.rotation, pulse_shapes.counts
-    cell = 0
-    for block, pulse, count in zip(timing.rf_blocks, timing.rfs, counts, strict=True):
+    for rep, (block, pulse) in enumerate(zip(timing.rf_blocks, timing.rfs, strict=True)):
         first = float(start[block] + pulse.delay) / step
+        rot = pulse_shapes.repetition_rotation(rep)
         assert abs(first - round(first)) < 1e-6 and abs(float(pulse.dwell) - step) < 1e-12, 'RF off the time grid'
-        rf[round(first) : round(first) + count] = rotation[cell : cell + count]
-        cell += count
+        rf[round(first) : round(first) + len(rot)] = rot
 
     adc_time, adc_phase, _ = lowering.adc_samples(timing, seq.larmor_frequency)
     sample_step = adc_time.double() / step

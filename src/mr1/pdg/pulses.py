@@ -10,20 +10,17 @@ import dataclasses
 import math
 from typing import Any, Literal
 
-import numpy as np
 import torch
 
-from mr1.pdg._func import Checkpoint, differentiated
+from mr1._func import Checkpoint
 from mr1.pdg.data import Voxels
-from mr1.pdg.lowering import EventSequence, PulseShapes
+from mr1.pdg.lowering import EventSequence
 
 PulseModel = Literal['shaped', 'instantaneous']
 """``'shaped'``: the rotation of the pulse shape; ``'instantaneous'``: a rotation by the flip angle."""
 
 CHUNK_ELEMENTS = 2**24
 """Largest number of (RF cell, voxel) rotations composed at once."""
-MATCH_TOLERANCE = 1e-9
-"""Pulses have the same shape if no RF cell differs by more than this rotation or precession angle [rad]."""
 PREPASS_VOXELS = 256
 """Voxels per chemical shift whose pulse rotations estimate the flip angles of a pool for the prepass."""
 MIN_SQUARED_ANGLE = 1e-30
@@ -63,56 +60,6 @@ def compose(
     return a[0], b[0]
 
 
-def distinct_shapes(shapes: PulseShapes, voxels: Voxels) -> tuple[list[int], torch.Tensor, torch.Tensor]:
-    """Find the pulses that rotate every voxel in the same way up to a constant RF phase.
-
-    A constant phase φ maps the rotation ``(a, b)`` of a pulse to ``(a, e^{iφ} b)``, so each distinct
-    shape needs to be evaluated only once. Two pulses match if every RF cell agrees within
-    `MATCH_TOLERANCE` in its RF rotation and in the largest precession angle that its gradient moment
-    and duration cause in any voxel. If autograd differentiates with respect to the shapes, the voxel positions
-    or the off-resonance, all pulses are distinct, so that every pulse gets its own derivative.
-
-    Parameters
-    ----------
-    shapes
-        The pulse shapes of a sequence.
-    voxels
-        The voxels.
-
-    Returns
-    -------
-        The first pulse of every distinct shape, the shape of every pulse `(pulses,)` and the phase [rad]
-        of every pulse relative to the first pulse of its shape `(pulses,)`.
-    """
-    rotation, steps, device = shapes.rotation, shapes.steps, shapes.rotation.device
-    counts = np.asarray(shapes.counts)
-    starts = np.cumsum(counts) - counts
-    pulse = torch.arange(len(counts), device=device)
-    off_resonance = voxels.off_resonance
-    if differentiated(rotation, steps, voxels.pos, off_resonance) or not len(voxels):
-        return list(range(len(counts))), pulse, torch.zeros(len(counts), dtype=torch.float64, device=device)
-    phase = rotation[torch.as_tensor(starts + counts // 2, device=device)].angle().double()
-    reach = torch.cat((voxels.pos.detach().abs().amax(0), off_resonance.detach().abs().max()[None])).double()
-    shape_of = torch.zeros_like(pulse)
-    known = torch.zeros((), dtype=torch.int64, device=device)
-    for count in np.unique(counts):  # only pulses with the same number of RF cells can match
-        members = torch.as_tensor(np.flatnonzero(counts == count), device=device)
-        cells = torch.as_tensor(starts[counts == count], device=device)[:, None] + torch.arange(count, device=device)
-        aligned = rotation[cells] * torch.polar(torch.ones_like(phase[members]), -phase[members])[:, None]
-        angles = torch.cat((torch.view_as_real(aligned), 2 * math.pi * reach * steps[cells]), dim=2).flatten(1)
-        # Matching pulses are neighbours when sorted along any direction: compare each with its predecessor.
-        direction = torch.linspace(1, 2, angles.shape[1], dtype=angles.dtype, device=device).cos()
-        order = torch.argsort(angles @ direction)
-        new = torch.ones(len(members), dtype=torch.bool, device=device)
-        new[1:] = (angles[order[1:]] - angles[order[:-1]]).abs().amax(1) > MATCH_TOLERANCE
-        shape_of[members[order]] = new.cumsum(0) - 1 + known
-        known = known + new.sum()
-    # The number of distinct shapes is only known on the device: this is the one host round trip.
-    earliest = torch.full_like(pulse, len(counts)).scatter_reduce(0, shape_of, pulse, reduce='amin')
-    first = [r for r in earliest.tolist() if r < len(counts)]
-    return first, shape_of, phase - phase[first][shape_of]
-
-
 def pulse_rotations(
     seq: EventSequence, voxels: Voxels, pulses: PulseModel = 'shaped'
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -142,16 +89,14 @@ def pulse_rotations(
     if shapes is None:
         raise ValueError("The sequence has no pulse shapes: use pulses='instantaneous'")
     rotation, steps = shapes.rotation, shapes.steps
-    first, shape_of, offset = distinct_shapes(shapes, voxels)
-    starts = np.concatenate(([0], np.cumsum(shapes.counts)))
     chunk = max(1, CHUNK_ELEMENTS // max(shapes.counts))
     recompute = torch.is_grad_enabled() and any(
         x.requires_grad for x in (rotation, steps, voxels.b1, voxels.pos, off_resonance)
     )
     a_shapes, b_shapes = [], []
-    for r in first:
-        cell_rotation = rotation[starts[r] : starts[r + 1]].to(complex_dtype)
-        cell_steps = steps[starts[r] : starts[r + 1]].to(dtype)
+    for cell_rotation, cell_steps in zip(rotation.split(shapes.counts), steps.split(shapes.counts), strict=True):
+        cell_rotation = cell_rotation.to(complex_dtype)
+        cell_steps = cell_steps.to(dtype)
         parts = []
         for lo in range(0, len(voxels), chunk):
             inputs = (cell_rotation, cell_steps, *(x[lo : lo + chunk] for x in (voxels.b1, voxels.pos, off_resonance)))
@@ -160,8 +105,11 @@ def pulse_rotations(
         empty = voxels.b1.new_zeros(0)
         a_shapes.append(torch.cat([part[0] for part in parts]) if parts else empty)
         b_shapes.append(torch.cat([part[1] for part in parts]) if parts else empty)
+    shape_of = torch.tensor(shapes.index, dtype=torch.long, device=rotation.device)
     a = torch.stack(a_shapes)[shape_of]
-    b = torch.stack(b_shapes)[shape_of] * torch.polar(torch.ones_like(offset), offset).to(complex_dtype)[:, None]
+    b = torch.stack(b_shapes)[shape_of]
+    if shapes.phase is not None:
+        b = b * torch.polar(torch.ones_like(shapes.phase), shapes.phase).to(complex_dtype)[:, None]
 
     # The events contain the precession from the pulse start to its center and on to its end: undo it.
     halves = shapes.halves.to(dtype)

@@ -241,50 +241,27 @@ def test_block_pulse_segments_keep_their_usage() -> None:
     torch.testing.assert_close(split.kspace()[split.adc, :3], whole.kspace()[whole.adc, :3])
 
 
-def test_opposite_slice_gradients_are_distinct_shapes() -> None:
-    """Off-center pulses with gradients of opposite sign select different slices: they are not deduplicated."""
+def test_opposite_slice_gradients_mirror_rotations_and_position_derivatives() -> None:
+    """Reversing Gz mirrors the slice profile and reverses its derivative at the origin."""
     rf, gz, _ = make_sinc_pulse(
         math.radians(30), duration=2e-3, slice_thickness=SLICE, time_bw_product=4, freq_offset=1000.0,
         return_gz=True, system=SYSTEM,
     )  # fmt: skip
-    events = lower(
-        Sequence(
-            [Block.from_events(rf, gz), Block.from_events(min_duration=1e-3), Block.from_events(rf, scale_grad(gz, -1))]
-        )
-    )
-    assert events.pulses is not None
-    voxels = point_voxels(*column('cpu'), t1=1.0, t2=0.1)
-    deduplicated = pulse_rotations(events, voxels)
-    distinct = replace(events.pulses, rotation=events.pulses.rotation.clone().requires_grad_())  # all distinct
-    with torch.no_grad():
-        separate = pulse_rotations(replace(events, pulses=distinct), voxels)
-    for actual, expected in zip(deduplicated, separate, strict=True):
-        torch.testing.assert_close(actual, expected)
+    events = lower(Sequence([Block(rf=rf, gz=gz), Block(rf=rf, gz=scale_grad(gz, -1))]))
+    assert events.pulses is not None and len(events.pulses.counts) == 2
 
-
-def test_shapes_are_distinct_when_positions_require_gradients() -> None:
-    """Pulses that differ only by ±Gz match at z = 0, but their gradients with respect to z differ."""
-    rf, gz, _ = make_sinc_pulse(
-        math.radians(30), duration=2e-3, slice_thickness=SLICE, time_bw_product=4, return_gz=True, system=SYSTEM
-    )
-    events = lower(
-        Sequence(
-            [Block.from_events(rf, gz), Block.from_events(min_duration=1e-3), Block.from_events(rf, scale_grad(gz, -1))]
-        )
-    )
-    assert events.pulses is not None
     pos, b0, b1 = column('cpu', b0=10.0)
-    pos[:, 0] = 0
-    distinct = replace(events.pulses, rotation=events.pulses.rotation.clone().requires_grad_())
-    gradients = []
-    for seq in (events, replace(events, pulses=distinct)):
-        voxels = point_voxels(pos.clone().requires_grad_(), b0, b1, t1=1.0, t2=0.1)
-        a, b = pulse_rotations(seq, voxels)
-        weight = torch.arange(1.0, len(a) + 1)[:, None]
-        (grad,) = torch.autograd.grad(((a + b) * weight).real.sum() + ((a + b) * weight).imag.sum(), voxels.pos)
-        gradients.append(grad)
-    assert gradients[1][:, 0].abs().max() > 0
-    torch.testing.assert_close(gradients[0], gradients[1])
+    voxels = point_voxels(pos.requires_grad_(), b0, b1, t1=1.0, t2=0.1)
+    a, b = pulse_rotations(events, voxels)
+    torch.testing.assert_close(a[0], a[1].flip(0))
+    torch.testing.assert_close(b[0], b[1].flip(0))
+
+    center = len(pos) // 2
+    forward, reverse = b[:, center].real
+    dz = torch.autograd.grad(forward, pos, retain_graph=True)[0][center, 0]
+    dz_reverse = torch.autograd.grad(reverse, pos)[0][center, 0]
+    assert dz.abs() > 0
+    torch.testing.assert_close(dz, -dz_reverse)
 
 
 def pulseq_conventions() -> Sequence:
@@ -332,3 +309,110 @@ def test_a_phase_ramp_of_the_shape_is_a_frequency_offset() -> None:
     rotations = [pulse_rotations(lower(Sequence([Block.from_events(rf)])), voxels) for rf in (ramp, offset)]
     for a, b in zip(*rotations, strict=True):
         torch.testing.assert_close(a, b, rtol=0, atol=1e-9)
+
+
+def test_shared_trainable_rf_via_add_block_matches_finite_differences() -> None:
+    """Phase-cycled pulses share one trainable waveform and contribute to its derivative."""
+    rf, gz, _ = make_sinc_pulse(
+        math.radians(20), duration=4e-4, slice_thickness=SLICE, return_gz=True, system=SYSTEM, use='excitation'
+    )
+    pos, b0, b1 = column('cpu')
+    voxels = point_voxels(pos[4:7].double(), b0[4:7].double(), b1[4:7].to(torch.complex128), 1.0, 0.1)
+
+    def pulse_train(scale: torch.Tensor) -> EventSequence:
+        signal = rf.signal * scale
+        seq = Sequence()
+        for phase in (0.0, 0.9, -1.4):
+            seq.add_block(rf.replace(signal=signal, phase_offset=phase), gz)
+        return lower(seq)
+
+    def loss(scale: torch.Tensor) -> torch.Tensor:
+        a, b = pulse_rotations(pulse_train(scale), voxels)
+        return (a.real + 0.3 * b.imag).square().sum()
+
+    one = torch.tensor(1.0, dtype=torch.float64)
+    shapes = pulse_train(one.clone().requires_grad_()).pulses
+    assert shapes is not None and len(shapes.counts) == 1
+
+    eps = 1e-6
+    fd = (loss(one + eps) - loss(one - eps)) / (2 * eps)
+    grad = torch.func.grad(loss)
+    _, tangent = torch.func.jvp(loss, (one,), (one,))
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(one, one)
+        forward = torch.autograd.forward_ad.unpack_dual(loss(dual)).tangent
+    for derivative in (grad(one), tangent, forward):
+        torch.testing.assert_close(derivative, fd, rtol=1e-5, atol=1e-7)
+
+    _, second = torch.func.jvp(grad, (one,), (one,))
+    torch.testing.assert_close(second, torch.func.grad(grad)(one), rtol=1e-5, atol=1e-7)
+
+
+def test_equal_primals_with_different_jvp_tangents_stay_distinct() -> None:
+    """Under forward mode (`jvp`), equal primals with distinct tangents are never merged."""
+    rf0 = make_block_pulse(math.radians(40), duration=1e-4, system=SYSTEM, use='excitation')
+    pos, b0, b1 = column('cpu')
+    voxels = point_voxels(pos[5:7].double(), b0[5:7].double(), b1[5:7].to(torch.complex128), 1.0, 0.1)
+
+    def run(scales: torch.Tensor) -> torch.Tensor:
+        seq = Sequence()
+        for s in scales.unbind():
+            seq.add_block(rf0.replace(signal=rf0.signal * s))
+        a, b = pulse_rotations(lower(seq), voxels)
+        weights = torch.tensor([[1.0], [3.0]], dtype=torch.float64)
+        return ((a.real + b.imag) * weights).sum()
+
+    primals = torch.ones(2, dtype=torch.float64)
+    tangents = torch.tensor([1.0, -2.0], dtype=torch.float64)
+    _, jvp_out = torch.func.jvp(run, (primals,), (tangents,))
+    eps = 1e-6
+    fd = (run(primals + eps * tangents) - run(primals - eps * tangents)) / (2 * eps)
+    torch.testing.assert_close(jvp_out, fd, rtol=1e-5, atol=1e-7)
+
+
+def test_vmap_over_rf_amplitude() -> None:
+    """`vmap` over a sequence parameter works without host reads on batched tensors."""
+    rf0 = make_block_pulse(math.radians(30), duration=1e-4, system=SYSTEM, use='excitation')
+    pos, b0, b1 = column('cpu')
+    voxels = point_voxels(pos[5:7].double(), b0[5:7].double(), b1[5:7].to(torch.complex128), 1.0, 0.1)
+
+    def run(scale: torch.Tensor) -> torch.Tensor:
+        seq = Sequence([Block(rf=rf0.replace(signal=rf0.signal * scale))])
+        a, b = pulse_rotations(lower(seq), voxels)
+        return (a.abs() + b.abs()).sum()
+
+    scales = torch.tensor([0.5, 1.0, 1.5], dtype=torch.float64)
+    batched = torch.func.vmap(run)(scales)
+    expected = torch.stack([run(s) for s in scales])
+    torch.testing.assert_close(batched, expected)
+
+
+def test_split_repeated_pulses_deduplicate_segments_and_match_bloch() -> None:
+    """Split pulses differing only in phase share their stored segment shapes and match Bloch."""
+    rf, gz, gzr = make_sinc_pulse(
+        math.radians(45),
+        duration=1e-3,
+        slice_thickness=SLICE,
+        time_bw_product=4,
+        return_gz=True,
+        system=SYSTEM,
+        use='excitation',
+    )
+    adc = make_adc(4, dwell=1e-5, system=SYSTEM)
+    seq = Sequence(
+        [
+            Block(rf=rf.replace(phase_offset=0.2), gz=gz),
+            Block(gz=gzr),
+            Block(adc=adc),
+            Block(rf=rf.replace(phase_offset=-1.1), gz=gz),
+            Block(gz=gzr),
+            Block(adc=adc),
+        ]
+    )
+    events = lower(seq, max_segment=2.5e-4)
+    assert events.pulses is not None
+    assert len(events.pulses.counts) == 4 and len(events.pulses) == 8
+    pos, b0, b1 = column('cpu')
+    voxels = point_voxels(pos.double(), b0.double(), b1.to(torch.complex128), math.inf, math.inf)
+    reference = bloch.simulate(seq, pos.cpu(), b0.cpu(), b1.cpu(), math.inf, math.inf)
+    assert relative_error(simulate(seq, voxels, math.inf, math.inf, max_segment=2.5e-4), reference) < 1e-10

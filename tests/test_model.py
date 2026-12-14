@@ -726,3 +726,32 @@ def test_kdata_header_holds_the_times_of_the_acquisitions() -> None:
     dwell = header.acq_info.sample_time_us[0, 0, 0, :, 0] * 1e-6
     torch.testing.assert_close(start + dwell / 2, first_samples)
     assert header.te == [3e-3] and header.tr == [8e-3] and header.ti == [] and header.protocol_name == 'flash'
+
+
+def test_readout_layout_default_filter_matches_generic_path() -> None:
+    from mr2.data.acq_filters import is_image_acquisition
+
+    from mr1.seq.layout import ReadoutLayout, _accepts
+
+    flags = torch.tensor(
+        [
+            0,
+            AcqFlags.ACQ_IS_NAVIGATION_DATA.value,
+            AcqFlags.ACQ_IS_NOISE_MEASUREMENT.value,
+            AcqFlags.ACQ_IS_PARALLEL_CALIBRATION.value,
+            AcqFlags.ACQ_IS_PARALLEL_CALIBRATION_AND_IMAGING.value,
+            AcqFlags.ACQ_IS_REVERSE.value,
+        ]
+    )
+    labels = {'k1': torch.arange(len(flags)), 'flags': flags}
+    assert _accepts(is_image_acquisition, labels, len(flags)) == _accepts(
+        lambda a: is_image_acquisition(a), labels, len(flags)
+    )
+    no_flags = {'k1': torch.arange(4)}
+    assert _accepts(is_image_acquisition, no_flags, 4) == _accepts(lambda a: is_image_acquisition(a), no_flags, 4)
+    fast = ReadoutLayout((4,) * len(flags), labels, FOV, is_image_acquisition)
+    generic = ReadoutLayout((4,) * len(flags), labels, FOV, lambda a: is_image_acquisition(a))
+    assert fast.order is not None and generic.order is not None
+    assert (fast.order == generic.order).all()
+    assert fast.selection is not None and generic.selection is not None
+    torch.testing.assert_close(fast.selection, generic.selection)

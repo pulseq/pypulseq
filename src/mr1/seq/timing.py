@@ -30,19 +30,22 @@ def _cumulative(
 ) -> torch.Tensor:
     """Integrate linear pieces from (t0, a0) to (t1, a1), sorted and non-overlapping, up to ``query`` times.
 
-    The branches are chosen with detached masks and the time offset is not clamped, so that queries
-    exactly on a corner keep their derivative with respect to all times.
+    ``a0`` and ``a1`` have shape ``(pieces,)`` or ``(pieces, channels)``. The branches are chosen with
+    detached masks and the time offset is not clamped, so that queries exactly on a corner keep their
+    derivative with respect to all times.
     """
     if not len(t0):
-        return torch.zeros_like(query)
+        return query.new_zeros((*query.shape, *a0.shape[1:]))
     span = t1 - t0
-    area = (a0 + a1) / 2 * span
+    area = (a0 + a1) / 2 * (span[:, None] if a0.ndim == 2 else span)
     before = torch.cumsum(area, 0) - area  # integral up to the start of each piece
     piece = (torch.searchsorted(t0.detach().contiguous(), query.detach().contiguous(), right=True) - 1).clamp(min=0)
     t0, span, a0, a1, area, before = (x[piece] for x in (t0, span, a0, a1, area, before))
     dt = query - t0
     started = (dt >= 0).detach()
     inside = started & (dt <= span).detach()
+    if a0.ndim == 2:
+        span, dt, started, inside = span[:, None], dt[:, None], started[:, None], inside[:, None]
     slope = torch.where(span > 0, (a1 - a0) / span.clamp(min=1e-30), 0.0)
     partial = before + a0 * dt + 0.5 * slope * dt**2
     return torch.where(inside, partial, torch.where(started, before + area, torch.zeros_like(partial)))
@@ -51,9 +54,9 @@ def _cumulative(
 def _steps(time: torch.Tensor, value: torch.Tensor, query: torch.Tensor) -> torch.Tensor:
     """Sum ``value`` over the steps with ``time <= query``."""
     if not len(time):
-        return torch.zeros_like(query)
+        return query.new_zeros((*query.shape, *value.shape[1:]))
     order = torch.argsort(time.detach())
-    cumulative = torch.cat((value.new_zeros(1), torch.cumsum(value[order], 0)))
+    cumulative = torch.cat((value.new_zeros((1, *value.shape[1:])), torch.cumsum(value[order], 0)))
     return cumulative[torch.searchsorted(time.detach()[order].contiguous(), query.detach().contiguous(), right=True)]
 
 
@@ -95,23 +98,31 @@ class _Waveforms:
     def moment(self, start: torch.Tensor, query: torch.Tensor, weight: torch.Tensor | None = None) -> torch.Tensor:
         """Get the gradient moment accumulated up to ``query`` times; ``weight`` scales the gradients of each block.
 
-        Gradients cannot overlap: each block has one per axis, and events end within their block.
+        ``weight`` has shape ``(blocks, channels)``; the returned tensor has shape ``(queries,)`` or
+        ``(queries, channels)``. Gradients cannot overlap: each block has one per axis, and events end within
+        their block.
         """
+        channels = () if weight is None else (weight.shape[1],)
         if not self.groups:
-            return torch.zeros_like(query)
-        absolute = [
-            (start[index, None] + times, values if weight is None else values * weight[index, None])
-            for index, times, values in self.groups
-        ]
+            return query.new_zeros((*query.shape, *channels))
+        if weight is None:
+            absolute = [(start[index, None] + times, values) for index, times, values in self.groups]
+        else:
+            absolute = [
+                (start[index, None] + times, values[..., None] * weight[index, None, :])
+                for index, times, values in self.groups
+            ]
         t0 = torch.cat([t[:, :-1].reshape(-1) for t, _ in absolute])
         t1 = torch.cat([t[:, 1:].reshape(-1) for t, _ in absolute])
-        a0 = torch.cat([a[:, :-1].reshape(-1) for _, a in absolute])
-        a1 = torch.cat([a[:, 1:].reshape(-1) for _, a in absolute])
+        a0 = torch.cat([a[:, :-1].reshape(-1, *channels) for _, a in absolute])
+        a1 = torch.cat([a[:, 1:].reshape(-1, *channels) for _, a in absolute])
         # Zero-length pieces carry no area, only its derivative with respect to their duration. They are summed
         # as steps, so that rounding at block boundaries cannot break the order of the other pieces.
         empty = (t1 <= t0).detach()
         order = torch.argsort(t0[~empty].detach(), stable=True)
-        step_time, step_area = t0[empty], (a0[empty] + a1[empty]) / 2 * (t1[empty] - t0[empty])
+        dt_empty = t1[empty] - t0[empty]
+        step_time = t0[empty]
+        step_area = (a0[empty] + a1[empty]) / 2 * (dt_empty[:, None] if channels else dt_empty)
         t0, t1, a0, a1 = (x[~empty][order] for x in (t0, t1, a0, a1))
         return _cumulative(t0, t1, a0, a1, query) + _steps(step_time, step_area, query)
 
@@ -149,6 +160,7 @@ class Timing:
 
     def __init__(self, seq: Sequence) -> None:
         blocks = seq.blocks
+        self.blocks = blocks
         first_event = next((e for b in blocks for e in b.events()), None)
         first_tensor = next(iter(first_event.tensors()))[1] if first_event is not None else None
         if first_tensor is None:
@@ -212,10 +224,6 @@ class Timing:
         active = [(k, axis) for k, axis in enumerate(_AXES) if self.waveforms[axis].groups]
         if not active:
             return query.new_zeros((*query.shape, 3))
-        moments = [
-            torch.stack(
-                [self.waveforms[axis].moment(self.start, query, self.rotations[:, j, k]) for k, axis in active]
-            ).sum(0)
-            for j in range(3)
-        ]
-        return torch.stack(moments, -1)
+        return torch.stack(
+            [self.waveforms[axis].moment(self.start, query, self.rotations[:, :, k]) for k, axis in active]
+        ).sum(0)

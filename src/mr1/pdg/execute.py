@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import torch
 
+from mr1._func import differentiated
 from mr1.pdg import readout
-from mr1.pdg._func import differentiated
 from mr1.pdg.data import Voxels
 from mr1.pdg.graph import ExecutionPlan
 from mr1.pdg.loop import Loop

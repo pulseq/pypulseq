@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
+from mr1._func import unwrapped
 from mr1.pdg._core import build_graph
-from mr1.pdg._func import unwrapped
 from mr1.pdg.data import Voxels
 from mr1.pdg.lowering import EventSequence
 from mr1.pdg.pulses import PulseModel, pool_pulses

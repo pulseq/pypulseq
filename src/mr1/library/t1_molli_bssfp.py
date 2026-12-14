@@ -99,7 +99,9 @@ def t1_molli_bssfp(
 
         `labels` None: no ADC. With a TE, the slice rewinder plays before the pre-phasers.
         """
-        excitation = pp.Block(rf=rf.replace(signal=rf.signal * ramp, phase_offset=phase), gz=gz)
+        signal = rf.signal if ramp == 1.0 else rf.signal * ramp
+        pulse = rf.replace(signal=signal, phase_offset=phase)
+        excitation = pp.Block(rf=pulse, gz=gz)
         gy_pre = pp.scale_grad(gy_pre_max, line / (n_readout / 2))
         if te is None:
             prephase = pp.Sequence([pp.Block(gx=readout.gx_pre, gy=gy_pre, gz=gzr)])

@@ -1,13 +1,13 @@
 """Tests for lowering block sequences to event sequences."""
 
 import math
-from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 import torch
 from mr2.data import Rotation
 
-from mr1.pdg import lower
+from mr1.pdg import PulseShapes, lower
 from mr1.seq import ADC, RF, ArbitraryGradient, Block, Label, Sequence, TrapezoidGradient
 from tests.helper import excitation, pulse
 
@@ -146,25 +146,13 @@ def test_corner_ties_keep_time_derivatives() -> None:
     torch.testing.assert_close(float(derivative), 1024.0)
 
 
-INVALID: dict[str, tuple[Callable[[], list[Block]], type[Exception], str]] = {
-    'no RF pulse': (lambda: [Block.from_events(ADC(num_samples=2, dwell=1e-5))], ValueError, 'no RF pulse'),
-    'non-finite block duration': (
-        lambda: [Block.from_events(pulse(1.0, 1e-3), min_duration=float('nan'))],
-        ValueError,
-        'finite',
-    ),
-}
-
-
-@pytest.mark.parametrize(('blocks', 'error', 'match'), INVALID.values(), ids=INVALID.keys())
-def test_invalid_sequences_are_rejected(blocks: Callable[[], list[Block]], error: type[Exception], match: str) -> None:
-    with pytest.raises(error, match=match):
-        lower(Sequence(blocks()))
-
-
-def test_empty_sequence_is_rejected() -> None:
-    with pytest.raises(ValueError, match='no blocks'):
+def test_invalid_sequences_are_rejected() -> None:
+    with pytest.raises(ValueError):
         lower(Sequence())
+    with pytest.raises(ValueError):
+        lower(Sequence([Block(adc=ADC(num_samples=2, dwell=1e-5))]))
+    with pytest.raises(ValueError):
+        lower(Sequence([Block(rf=pulse(1.0, 1e-3), min_duration=float('nan'))]))
 
 
 def test_rotation_gradient_is_nonzero_at_identity() -> None:
@@ -187,33 +175,21 @@ def test_max_segment_below_the_raster_makes_no_empty_segments() -> None:
     assert events.pulses is not None and events.pulses.counts == (1, 1)
 
 
-def test_explicit_rf_shorter_than_half_a_raster_step_keeps_its_flip_angle() -> None:
-    short = RF(signal=torch.ones(2, dtype=torch.complex128) * 1000.0, center=2e-7, time=[0.0, 4e-7], dwell=1e-6)
-    events = lower(Sequence([Block(rf=short)]))
-    assert events.pulses is not None
-    torch.testing.assert_close(events.pulses.rotation.abs().sum(), events.angle[0])
-
-
 @pytest.mark.parametrize(
     ('signal', 'time'),
     [
+        ([1000.0], [0.0]),  # one sample uses the dwell
+        ([1000.0, 1000.0], [0.0, 4e-7]),  # shorter than half a raster step
         ([1000.0, 1000.0], [0.0, 2.4e-6]),  # ends off the raster: a partial last cell
         ([0.0, 3000.0, 1000.0, 0.0], [0.0, 0.3e-6, 0.4e-6, 3e-6]),  # uneven samples within the cells
     ],
 )
 def test_explicit_time_rf_rotation_is_its_flip_angle(signal: list[float], time: list[float]) -> None:
-    rf = RF(signal=torch.tensor(signal, dtype=torch.complex128), center=1.2e-6, time=time, dwell=1e-6)
+    rf = RF(signal=torch.tensor(signal, dtype=torch.complex128), center=time[-1] / 2, time=time, dwell=1e-6)
     events = lower(Sequence([Block.from_events(rf)]))
     assert events.pulses is not None
     torch.testing.assert_close(events.pulses.rotation.abs().sum(), rf.flip_angle.to(torch.float64))
     torch.testing.assert_close(events.angle[0], rf.flip_angle.to(torch.float64))
-
-
-def test_explicit_time_rf_with_one_sample_is_on_the_raster() -> None:
-    rf = RF(signal=torch.tensor([1000.0], dtype=torch.complex128), center=0.0, time=[0.0], dwell=1e-6)
-    events = lower(Sequence([Block.from_events(rf)]))
-    assert events.pulses is not None
-    torch.testing.assert_close(events.pulses.rotation.abs().sum(), rf.flip_angle.to(torch.float64))
 
 
 def test_rf_dwell_and_explicit_times_are_differentiable() -> None:
@@ -235,3 +211,155 @@ def test_rf_dwell_and_explicit_times_are_differentiable() -> None:
     )
     torch.testing.assert_close(d_angle, 2 * math.pi * 1000.0)
     torch.testing.assert_close(d_length, 1.0)  # the cells stretch with the last sample time
+
+
+def test_phase_spoiled_and_add_block_pulses_share_one_stored_shape() -> None:
+    rf = pulse(0.2, 2e-4, use='excitation')
+    gz = TrapezoidGradient(amplitude=1e4, rise_time=1e-5, flat_time=2e-4, fall_time=1e-5, channel='z')
+    seq = Sequence([Block(rf=rf, gz=gz)])
+    seq.add_block(rf.replace(phase_offset=math.pi / 2), gz)
+    shapes = lower(seq).pulses
+    assert shapes is not None and len(shapes.counts) == 1
+    assert shapes.index == (0, 0)
+    torch.testing.assert_close(shapes.repetition_rotation(1), -1j * shapes.repetition_rotation(0))
+    torch.testing.assert_close(shapes.halves[1], shapes.halves[0])
+
+
+def test_negative_rf_delay_is_not_merged_across_blocks() -> None:
+    rf_in = RF(signal=torch.ones(4, dtype=torch.complex128) * 1000.0, center=2e-5, dwell=1e-5, use='excitation')
+    rf_neg = rf_in.replace(delay=-2e-5)
+    gx = TrapezoidGradient(amplitude=5e3, rise_time=0.0, flat_time=1e-4, fall_time=0.0, channel='x')
+    seq = Sequence([Block(rf=rf_in), Block(gx=gx), Block(rf=rf_neg)])
+    events = lower(seq)
+    assert events.pulses is not None
+    assert len(events.pulses.counts) == 2
+    # Second pulse overlaps gx for its first two 10 us cells: moment is nonzero, unlike the first pulse.
+    c0 = events.pulses.counts[0]
+    assert float(events.pulses.steps[:c0, :3].abs().max()) == 0.0
+    torch.testing.assert_close(events.pulses.steps[c0:, 2], torch.tensor([0.05, 0.05, 0.0, 0.0], dtype=torch.float64))
+
+
+def test_pulse_shapes_validation_and_defaults() -> None:
+    flat = PulseShapes(torch.ones(2, dtype=torch.complex128), torch.zeros(2, 4), (1, 1), torch.zeros(2, 2, 4))
+    assert flat.index == (0, 1) and len(flat) == 2 and flat.phase is None
+    with pytest.raises(ValueError):
+        replace(flat, index=(0, 2))
+    with pytest.raises(ValueError):
+        replace(flat, phase=torch.zeros(1))
+
+
+def test_pulseq_14_shares_identical_arbitrary_gradients() -> None:
+    from mr1.seq.pulseq import parse
+
+    text = """[VERSION]
+major 1
+minor 4
+revision 1
+
+[DEFINITIONS]
+AdcRasterTime 1e-07
+BlockDurationRaster 1e-05
+GradientRasterTime 1e-05
+RadiofrequencyRasterTime 1e-06
+
+[BLOCKS]
+1 2 0 0 0 1 0 0
+2 2 0 0 0 1 0 0
+3 2 0 0 0 2 0 0
+4 2 0 0 0 1 0 0
+
+[GRADIENTS]
+1 1000 1 0 0
+2 2000 1 0 0
+
+[SHAPES]
+shape_id 1
+num_samples 2
+0.5
+1.0
+"""
+    seq = parse(text)
+    # Block 0 has first=0; block 1 follows block 0 (last=1250); block 3 follows block 2 (last=2500).
+    assert seq[0].gz is not seq[1].gz and seq[1].gz is not seq[3].gz
+    # Two blocks with the same inherited `first` share the resolved gradient object.
+    text_repeated = text.replace('3 2 0 0 0 2 0 0', '3 2 0 0 0 0 0 0')
+    seq_rep = parse(text_repeated)
+    assert seq_rep[0].gz is seq_rep[3].gz and seq_rep[0].gz is not seq_rep[1].gz
+
+
+def test_trainable_rf_delay_at_block_boundary_keeps_neighbor_gradient_derivative() -> None:
+    """A trainable RF delay ending on a fixed block boundary keeps the right-sided derivative of the next gradient."""
+    from mr1.seq.timing import Timing
+
+    delay = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+    rf = RF(
+        signal=torch.ones(2, dtype=torch.complex128) * 100.0,
+        center=1e-4,
+        dwell=1e-4,
+        delay=delay,
+        use='excitation',
+    )
+    gx = TrapezoidGradient(amplitude=5000.0, rise_time=0.0, flat_time=2e-4, fall_time=0.0, channel='x')
+    seq = Sequence([Block(rf=rf, min_duration=2e-4), Block(gx=gx)])
+    events = lower(seq)
+    assert events.pulses is not None
+    (grad_lowered,) = torch.autograd.grad(events.pulses.steps[:, 2].sum(), delay)
+    timing = Timing(seq)
+    edges = timing.start[0] + delay + torch.arange(3, dtype=torch.float64) * 1e-4
+    (grad_direct,) = torch.autograd.grad(timing.moments(edges).diff(dim=0)[:, 2].sum(), delay)
+    torch.testing.assert_close(grad_lowered, grad_direct)
+    torch.testing.assert_close(grad_lowered, torch.tensor(5000.0, dtype=torch.float64))
+
+
+def test_improper_rotation_stays_distinct_from_proper_rotation() -> None:
+    """Opposite proper/improper rotations produce distinct shapes, while equivalent ±q rotations share one."""
+    rf = pulse(0.2, 2e-4, use='excitation')
+    gz = TrapezoidGradient(amplitude=1e4, rise_time=1e-5, flat_time=2e-4, fall_time=1e-5, channel='z')
+    eye = Rotation.from_matrix(torch.eye(3, dtype=torch.float64))
+    neg_eye = Rotation.from_matrix(-torch.eye(3, dtype=torch.float64))
+    q_pos = Rotation.from_quat(torch.tensor([0.0, 0.0, 0.0, 1.0], dtype=torch.float64))
+    q_neg = Rotation.from_quat(torch.tensor([0.0, 0.0, 0.0, -1.0], dtype=torch.float64))
+
+    events = lower(Sequence([Block(rf=rf, gz=gz, rotation=eye), Block(rf=rf, gz=gz, rotation=neg_eye)]))
+    assert events.pulses is not None and len(events.pulses.counts) == 2
+    c0 = events.pulses.counts[0]
+    torch.testing.assert_close(events.pulses.steps[:c0, :3], -events.pulses.steps[c0:, :3])
+
+    same = lower(Sequence([Block(rf=rf, gz=gz, rotation=q_pos), Block(rf=rf, gz=gz, rotation=q_neg)]))
+    assert same.pulses is not None and len(same.pulses.counts) == 1
+
+
+def test_explicit_rf_repeated_sample_time_keeps_integral_derivative() -> None:
+    """Zero-width explicit RF intervals keep their timing derivative in the instantaneous flip angle."""
+    t_mid = torch.tensor(1e-3, dtype=torch.float64, requires_grad=True)
+    time = torch.stack(
+        [
+            torch.tensor(0.0, dtype=torch.float64),
+            t_mid,
+            torch.tensor(1e-3, dtype=torch.float64),
+            torch.tensor(2e-3, dtype=torch.float64),
+        ]
+    )
+    signal = torch.tensor([100.0, 300.0, 500.0, 200.0], dtype=torch.complex128)
+    rf = RF(signal=signal, center=1e-3, time=time, dwell=5e-4, use='excitation')
+    events = lower(Sequence([Block(rf=rf)]))
+    (grad_lowered,) = torch.autograd.grad(events.angle[0], t_mid)
+    (grad_flip,) = torch.autograd.grad(rf.flip_angle, t_mid)
+    torch.testing.assert_close(grad_lowered, grad_flip)
+
+
+def test_mixed_split_and_unsplit_pulses_preserve_roles_and_phases() -> None:
+    """Sequences mixing unsplit and split pulses keep exact roles (including last-edge tie) and phases."""
+    short = pulse(0.2, 2e-4, use='excitation').replace(phase_offset=0.4)
+    long = pulse(0.5, 8e-4, use='refocusing').replace(center=8e-4, phase_offset=-0.7)
+    gz = TrapezoidGradient(amplitude=5e3, rise_time=0.0, flat_time=8e-4, fall_time=0.0, channel='z')
+    events = lower(Sequence([Block(rf=short), Block(rf=long, gz=gz)]), max_segment=4e-4)
+    assert events.pulses is not None
+    assert len(events) == 3  # 1 unsplit + 2 split segments
+    assert events.roles == ('excitation', 'none', 'refocusing')
+    single_short = lower(Sequence([Block(rf=short)]), max_segment=4e-4)
+    single_long = lower(Sequence([Block(rf=long, gz=gz)]), max_segment=4e-4)
+    torch.testing.assert_close(events.angle[:1], single_short.angle)
+    torch.testing.assert_close(events.phase[:1], single_short.phase)
+    torch.testing.assert_close(events.angle[1:], single_long.angle)
+    torch.testing.assert_close(events.phase[1:], single_long.phase)

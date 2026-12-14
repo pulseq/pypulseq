@@ -19,6 +19,7 @@ import numpy as np
 import torch
 from typing_extensions import Self
 
+from mr1._func import differentiated
 from mr1.seq import analysis
 from mr1.seq.analysis import ADCTimes, Issue, KSpace, RFTimes
 from mr1.seq.definitions import Definitions
@@ -176,7 +177,7 @@ class Block:
         if any(float(m.detach()) < 0 for m in minimum):
             raise ValueError('A block delay must be nonnegative')
         if len(minimum) == 1:
-            block.min_duration = minimum[0] if minimum[0].requires_grad else minimum[0].clone()
+            block.min_duration = minimum[0] if differentiated(minimum[0]) else minimum[0].clone()
         elif minimum:
             block.min_duration = torch.stack([m.to(minimum[0].device) for m in minimum]).max()
         return block
