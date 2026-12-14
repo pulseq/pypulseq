@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -19,6 +20,11 @@ SINC_EDGE_STEEPNESS = 100.0
 
 
 VoxelShape = Literal['sinc', 'box', 'point']
+
+VoxelMotion = Callable[[torch.Tensor], torch.Tensor]
+"""Positions [m] `(times, voxels, 3)` of the voxels at times [s] `(times,)` from the center of the first pulse.
+
+Shaped pulses also ask for the start of the first pulse: a negative time."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -83,6 +89,9 @@ class Voxels:
     """Cell volumes [m³] `(voxels,)` in density mode. Readout only; `m0` shares these over slice samples."""
     inflow: LongitudinalInput | None = None
     """Input with flattened values `(knots, voxels)`, in longitudinal magnetization per second."""
+
+    residence: torch.Tensor | None = None
+    """Entry (inclusive) and exit (exclusive) times in the slab [s], `(2, voxels)` relative to the first RF center."""
 
     def __post_init__(self) -> None:
         """Check the layout of the pools and of the transmit channels."""

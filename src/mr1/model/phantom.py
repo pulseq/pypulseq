@@ -168,10 +168,11 @@ def make_voxels(
         rates = rates.to(device, dtype).expand(tissues, tissues, *grid).repeat_interleave(slice_samples, 2)
         exchange = rates.reshape(tissues, tissues, -1)
     axes = [
-        (torch.arange(n, device=device, dtype=dtype) - n // 2) * (f / n) for n, f in zip(grid, fov.zyx, strict=True)
+        (torch.arange(n, device=device, dtype=dtype) - n // 2) * (f / max(n, 1))  # no voxels: no division by zero
+        for n, f in zip(grid, fov.zyx, strict=True)
     ]
     within = (torch.arange(slice_samples, device=device, dtype=dtype) - (slice_samples - 1) / 2) / slice_samples
-    axes[0] = (axes[0][:, None] + within * (fov.z / grid[0])).reshape(-1)
+    axes[0] = (axes[0][:, None] + within * (fov.z / max(grid[0], 1))).reshape(-1)
     pos = torch.stack(torch.meshgrid(*axes, indexing='ij'), dim=-1).reshape(1, -1, 3).expand(tissues, -1, -1)
     pos = pos.reshape(-1, 3)
     component = torch.arange(tissues, device=device).repeat_interleave(math.prod(spatial)) if tissues > 1 else None

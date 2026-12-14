@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 from collections.abc import Callable, Mapping
 from collections.abc import Sequence as SequenceType
@@ -14,12 +15,13 @@ from mr2.data.acq_filters import is_image_acquisition
 from mr2.operators.SignalModel import SignalModel
 from typing_extensions import Self
 
+from mr1.model.flow import ThroughPlaneFlow, flow_voxels
 from mr1.model.inflow import LongitudinalInput
 from mr1.model.phantom import MAP_NAMES, SimPhantom, make_voxels, maps_shape, simulation_dtype
 from mr1.pdg.data import Voxels, VoxelShape
-from mr1.pdg.execute import PulseModel, execute
+from mr1.pdg.execute import PulseModel, VoxelMotion, execute
 from mr1.pdg.graph import ExecutionPlan, Pruning, Tissue, build_plan
-from mr1.pdg.lowering import EventSequence, lower
+from mr1.pdg.lowering import EventSequence, event_boundaries, lower, pulse_times
 from mr1.seq.layout import AcquisitionFilter, ReadoutLayout, encoding_matrix
 from mr1.seq.sequence import Sequence
 
@@ -149,6 +151,7 @@ class PDGSignalModel(
         magnetization_units: str = 'voxel',
         voxel_volume: torch.Tensor | None = None,
         inflow: LongitudinalInput | None = None,
+        flow: ThroughPlaneFlow | None = None,
     ) -> None:
         """Initialize the model.
 
@@ -204,6 +207,9 @@ class PDGSignalModel(
             as relaxation; set ``max_pulse_segment`` and check convergence.
             Inflow disables signal-based pruning, since the prepass assumes no
             external input. This limits this initial implementation to short sequences.
+
+        flow
+            Spins that flow along z through the field of view, see `mr1.model.flow`.
         """
         super().__init__()
         if rebuild not in ('layout', 'always', 'never'):
@@ -229,6 +235,7 @@ class PDGSignalModel(
         self.magnetization_units = magnetization_units
         self.voxel_volume = voxel_volume
         self.inflow = inflow
+        self.flow = flow
         self.plan: ExecutionPlan | None = None
         """The execution plan, or None before the first call."""
         self._plan_key: tuple[Any, ...] | None = None
@@ -239,6 +246,8 @@ class PDGSignalModel(
             value = getattr(self, name)
             if isinstance(value, torch.Tensor) and name not in self._buffers and name not in self._parameters:
                 setattr(self, name, fn(value))
+        if self.flow is not None and isinstance(self.flow.velocity, torch.Tensor):
+            self.flow = dataclasses.replace(self.flow, velocity=fn(self.flow.velocity))
         if self.inflow is not None:
             values = fn(self.inflow.values)
             self.inflow = LongitudinalInput(self.inflow.times.to(device=values.device), values)
@@ -372,6 +381,7 @@ class PDGSignalModel(
             self.slice_samples,
             self.magnetization_units,
             self.inflow is not None,
+            self.flow is not None,
         )
         return (events.event_counts, device, adc, grid, maps.get('diffusion_tensor') is not None, *settings)
 
@@ -381,10 +391,10 @@ class PDGSignalModel(
         if not events.acquisitions:
             raise ValueError('The sequence has no ADC samples after its first RF pulse')
         with torch.no_grad():
-            voxels = self._voxels(maps)
+            voxels, motion = self._voxels(maps, events, None)
         tissues = tissues_from_voxels(voxels) if tissues is None else tissues
         pruning = self.pruning if self.inflow is None else Pruning.none()
-        self.plan = build_plan(events, tissues, voxels, pruning, self.pulses)
+        self.plan = build_plan(events, tissues, voxels, pruning, self.pulses, motion)
         self._plan_key = self._plan_rebuild_key(events, maps, self.plan.device)
         return self.plan
 
@@ -539,23 +549,44 @@ class PDGSignalModel(
         layout = ReadoutLayout(
             events.acquisitions, events.labels, encoding_fov, acquisition_filter_criterion, events.acq_info
         )
-        voxels = self._voxels(maps)
-        return layout.reshape(execute(plan, events, voxels, pulses=self.pulses)), events, layout
+        voxels, motion = self._voxels(maps, events, self.csm)
+        signal = execute(plan, events, voxels, voxel_motion=motion, pulses=self.pulses)
+        return layout.reshape(signal), events, layout
 
-    def _voxels(self, maps: Maps) -> Voxels:
-        """Apply the same geometry, units and input in the planning and simulation passes."""
-        return make_voxels(
+    def _voxels(self, maps: Maps, events: EventSequence, csm: torch.Tensor | None) -> tuple[Voxels, VoxelMotion | None]:
+        """Get the voxels to simulate, and with flow, their motion."""
+        if self.flow is None:
+            voxels = make_voxels(
+                maps,
+                self.fov,
+                csm=csm,
+                voxel_shape=self.voxel_shape,
+                m0_threshold=self.m0_threshold,
+                slice_samples=self.slice_samples,
+                transmit=self.transmit,
+                magnetization_units=self.magnetization_units,
+                voxel_volume=self.voxel_volume,
+                inflow=self.inflow,
+            )
+            return voxels, None
+        if self.transmit is not None or self.inflow is not None or self.diffusion_tensor is not None:
+            raise ValueError('Flow does not support transmit maps, longitudinal input or tensor diffusion')
+        if self.magnetization_units != 'voxel' or self.voxel_volume is not None:
+            raise ValueError('Flow requires voxel magnetization without custom volumes')
+        duration = float(event_boundaries(events)[-1].detach())
+        start = float(pulse_times(events)[0, 0].detach()) if self.pulses == 'shaped' else 0.0
+        packets = flow_voxels(
             maps,
             self.fov,
-            csm=self.csm,
+            self.flow,
+            duration,
+            csm=csm,
             voxel_shape=self.voxel_shape,
             m0_threshold=self.m0_threshold,
-            slice_samples=self.slice_samples,
-            transmit=self.transmit,
-            magnetization_units=self.magnetization_units,
-            voxel_volume=self.voxel_volume,
-            inflow=self.inflow,
+            samples=self.slice_samples,
+            start_time=start,
         )
+        return packets.voxels, packets.motion
 
 
 def simulate(

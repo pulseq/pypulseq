@@ -55,6 +55,7 @@ def weights(
     voxel_phase: torch.Tensor,
     voxel_decay: torch.Tensor,
     motion: torch.Tensor | None,
+    active: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Get the readout weights without their scale, real and imaginary.
 
@@ -73,6 +74,8 @@ def weights(
         R2', R2 [1/s] and D [m²/s] of the voxels, `(3, ...)`.
     motion
         Phase of moving voxels for every pair [cycles], in the layout of the result, or None.
+    active
+        Which packets are in the slab at each sample, in the same layout as the phase.
     """
     # The products are spelled out so that the compiler fuses them with the sums that use the weights.
     cycles = (
@@ -89,6 +92,8 @@ def weights(
     for i in range(1, voxel_decay.shape[0]):
         attenuation = attenuation + decay[i] * voxel_decay[i]
     magnitude = torch.exp(-attenuation)
+    if active is not None:
+        magnitude = torch.where(active, magnitude, 0.0)
     return magnitude * torch.cos(angle), magnitude * torch.sin(angle)
 
 
@@ -104,6 +109,7 @@ def measure_block(
     coil_re: torch.Tensor,
     coil_im: torch.Tensor,
     motion: torch.Tensor | None,
+    active: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Get the signal of the pairs of a block, `(2, states, samples, coils)` (real, imaginary).
 
@@ -119,9 +125,11 @@ def measure_block(
         Receive sensitivity times m0 of every voxel, `(voxels, coils)`.
     motion
         Phase of moving voxels for every pair [cycles], `(states, samples, voxels)`, or None.
+    active
+        Packet visibility at each sample, or None for all voxels.
     """
     w_re, w_im = weights(
-        phase.movedim(2, 0)[..., None], decay.movedim(2, 0)[..., None], voxel_phase, voxel_decay, motion
+        phase.movedim(2, 0)[..., None], decay.movedim(2, 0)[..., None], voxel_phase, voxel_decay, motion, active
     )
     x_re, x_im = x_re[:, None], x_im[:, None]
     y_re = scale[:, :, None] * (x_re * w_re - x_im * w_im)
@@ -148,6 +156,7 @@ def adjoint_voxels(
     coil_re: torch.Tensor,
     coil_im: torch.Tensor,
     motion: torch.Tensor | None,
+    active: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """Gradients of `measure_block` per state and voxel: sums over the samples, on `(states, voxels, samples)`.
 
@@ -155,7 +164,7 @@ def adjoint_voxels(
     ----------
     g_re, g_im
         Gradient of the signal of the pairs, `(states, samples, coils)`.
-    x_re, x_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion
+    x_re, x_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion, active
         As in `measure_block`.
 
     Returns
@@ -171,6 +180,7 @@ def adjoint_voxels(
         voxel_phase[:, :, None],
         voxel_decay[:, :, None],
         moved,
+        None if active is None else active.transpose(1, 2),
     )
     # The gradient of a value for every sample is a = scale · signal gradient · conj(coil) · conj(weight);
     # the gradients of the logarithm of the weight's magnitude and of its phase [cycles] follow from conj(value) · a.
@@ -208,12 +218,13 @@ def adjoint_pairs(
     coil_re: torch.Tensor,
     coil_im: torch.Tensor,
     motion: torch.Tensor | None,
+    active: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Gradients of `measure_block` per pair: sums over the voxels, on `(states, samples, voxels)`.
 
     Parameters
     ----------
-    g_re, g_im, x_re, x_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion
+    g_re, g_im, x_re, x_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion, active
         As in `adjoint_voxels`.
 
     Returns
@@ -222,7 +233,7 @@ def adjoint_pairs(
         five columns of ``phase``.
     """
     w_re, w_im = weights(
-        phase.movedim(2, 0)[..., None], decay.movedim(2, 0)[..., None], voxel_phase, voxel_decay, motion
+        phase.movedim(2, 0)[..., None], decay.movedim(2, 0)[..., None], voxel_phase, voxel_decay, motion, active
     )
     y_re, y_im = torch.zeros_like(w_re), torch.zeros_like(w_re)
     for c in range(coil_re.shape[1]):
@@ -261,6 +272,14 @@ def blocks(plan: ExecutionPlan, voxel_count: int) -> list[tuple[int, int, int, i
     return result
 
 
+def _active(limits: torch.Tensor | None, sample: torch.Tensor, rows: int) -> torch.Tensor | None:
+    """Apply the half-open packet lifetimes only to this block of readout pairs."""
+    if limits is None:
+        return None
+    index = sample.reshape(rows, -1, 1)
+    return (limits[0] <= index) & (index < limits[1])
+
+
 def signal(
     plan: ExecutionPlan,
     measured_re: torch.Tensor,
@@ -273,6 +292,7 @@ def signal(
     coil_re: torch.Tensor,
     coil_im: torch.Tensor,
     motion: torch.Tensor | None,
+    sample_limits: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Get the signal of every ADC sample and coil, `(samples, coils)` real and imaginary.
 
@@ -290,6 +310,8 @@ def signal(
         Receive sensitivity times m0 of every voxel, `(voxels, coils)`.
     motion
         Phase of moving voxels at every ADC sample [cycles], `(samples, voxels)`, or None.
+    sample_limits
+        First included and first excluded ADC sample per packet, `(2, voxels)`, or None.
     """
     chunks = [coil_re.new_zeros((2, len(plan.adc_event), 0))]
     for coils in range(0, coil_re.shape[1], COIL_CHUNK):
@@ -310,6 +332,7 @@ def signal(
                 coil_re[:, chunk],
                 coil_im[:, chunk],
                 None if motion is None else motion[sample].unflatten(0, (rows, samples)),
+                _active(sample_limits, sample, rows),
             )
             total = total.index_add(1, sample, block.flatten(1, 2))
         chunks.append(total)
@@ -333,6 +356,7 @@ def gradients(
     coil_re: torch.Tensor,
     coil_im: torch.Tensor,
     motion: torch.Tensor | None,
+    sample_limits: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, ...]:
     """Get the gradients of the tensors of `signal` from the gradient of the signal.
 
@@ -346,7 +370,7 @@ def gradients(
         The execution plan.
     signal_re, signal_im
         Gradient of the signal, `(samples, coils)`.
-    measured_re, measured_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion
+    measured_re, measured_im, phase, decay, scale, voxel_phase, voxel_decay, coil_re, coil_im, motion, sample_limits
         As in `signal`.
 
     Returns
@@ -377,6 +401,7 @@ def gradients(
                 coil_re[:, chunk],
                 coil_im[:, chunk],
                 None if motion is None else motion[sample].unflatten(0, (rows, samples)),
+                _active(sample_limits, sample, rows),
             )
             if by_voxels:
                 by_voxel, by_coil, moved = adjoint_voxels(*arguments)
@@ -438,7 +463,7 @@ class Readout(torch.autograd.Function):
             return gradients(by_voxels, by_pairs, plan, *detached)  # ty: ignore[invalid-argument-type]
 
         result = PerSample.apply(adjoint, *signal_gradients, *ctx.saved_tensors)
-        return (None, *result, *(() if len(result) == 10 else (None,)))
+        return (None, *result) + (None,) * (len(ctx.saved_tensors) - len(result))
 
     @staticmethod
     def vmap(info: Any, in_dims: tuple[int | None, ...], *arguments: Any) -> Any:
@@ -458,6 +483,7 @@ def measure(
     measured_re: torch.Tensor,
     measured_im: torch.Tensor,
     motion: torch.Tensor | None = None,
+    sample_limits: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Get the signal of every ADC sample and coil before the receiver phase, complex `(samples, coils)`.
 
@@ -473,6 +499,8 @@ def measure(
         Values of the measured states right after their pulse, `(measured states, voxels)`.
     motion
         Phase of moving voxels at every ADC sample [cycles], `(samples, voxels)`, or None.
+    sample_limits
+        First included and first excluded ADC sample per packet, `(2, voxels)`, or None.
     """
     dtype = voxels.dtype
     coil = (voxels.coil * voxels.m0).T
@@ -493,5 +521,6 @@ def measure(
         coil.real.contiguous(),
         coil.imag.contiguous(),
         motion,
+        sample_limits,
     )
     return torch.complex(signal_re, signal_im)

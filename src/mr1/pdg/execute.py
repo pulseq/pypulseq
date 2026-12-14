@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
 
 from mr1._func import differentiated
 from mr1.pdg import readout
-from mr1.pdg.data import Voxels
+from mr1.pdg.data import VoxelMotion, Voxels
 from mr1.pdg.graph import ExecutionPlan
 from mr1.pdg.loop import Loop
-from mr1.pdg.lowering import EventSequence
+from mr1.pdg.lowering import EventSequence, event_boundaries, pulse_times
 from mr1.pdg.pulses import PulseModel, rf_coefficients
 
 __all__ = ['PulseModel', 'Relaxation', 'VoxelMotion', 'execute', 'relaxation', 'trajectories']
-
-VoxelMotion = Callable[[torch.Tensor], torch.Tensor]
-"""Positions [m] `(times, voxels, 3)` of the voxels at times [s] `(times,)` after the first pulse."""
 
 
 def within_repetitions(plan: ExecutionPlan, values: torch.Tensor) -> torch.Tensor:
@@ -243,8 +239,9 @@ def motion_phase(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Get the phase that moving voxels pick up from the gradients, in cycles.
 
-    A transverse state picks up ``Σ (position - voxels.pos) · gradm`` over the events since its pulse,
-    with the position at the middle of each event.
+    A transverse state picks up ``∫ (position(t) - voxels.pos) · G(t) dt`` over the events since its pulse. An
+    event contributes ``(position at its middle - voxels.pos) · gradm + velocity · first_moment``, with the mean
+    velocity over the event: exact for constant velocity, and second order in the event duration otherwise.
 
     Parameters
     ----------
@@ -259,14 +256,19 @@ def motion_phase(
 
     Returns
     -------
-        The phase over each whole repetition `(repetitions, voxels)` and the phase at every ADC sample
-        since the pulse of its repetition `(samples, voxels)`.
+        The phase over each whole repetition `(repetitions, voxels)` and the phase at every ADC sample since the
+        pulse of its repetition `(samples, voxels)`.
     """
     dtype = voxels.dtype
-    duration = seq.event_time.double()
-    middle = (duration.cumsum(0) - duration / 2).to(dtype)
-    displacement = voxel_motion(middle) - voxels.pos  # (events, voxels, 3)
-    cycles = within_repetitions(plan, (displacement * seq.gradm[:, None].to(dtype)).sum(-1).double()).to(dtype)
+    boundaries = event_boundaries(seq)
+    times = torch.cat((boundaries, (boundaries[1:] + boundaries[:-1]) / 2)).to(dtype)
+    positions = voxel_motion(times)
+    ends, middle = positions[: len(boundaries)], positions[len(boundaries) :]
+    cycles = ((middle - voxels.pos) * seq.gradm[:, None].to(dtype)).sum(-1)
+    if seq.first_moment is not None:
+        velocity = (ends[1:] - ends[:-1]) / seq.event_time.clamp_min(1e-30).to(dtype)[:, None, None]
+        cycles = cycles + (velocity * seq.first_moment[:, None].to(dtype)).sum(-1)
+    cycles = within_repetitions(plan, cycles.double()).to(dtype)
     return cycles[plan.last_event], cycles[plan.adc_event]
 
 
@@ -295,8 +297,8 @@ def execute(
         Longitudinal magnetization before the first pulse relative to ``voxels.m0``, `(voxels,)`. Only its
         real part matters. Default: ``voxels.initial``, relaxed (1) if that is None.
     voxel_motion
-        Positions of the voxels during the events; pulses act at ``voxels.pos``. A state picks up the
-        phase ``-2π Σ (position - voxels.pos) · gradm`` with the position at the middle of each event.
+        Positions of the voxels over time, see `motion_phase`; shaped pulses rotate the voxels where they are
+        during the pulse, see `mr1.pdg.pulses.pulse_rotations`.
     pulses
         ``'shaped'``: finite pulses from ``seq.pulses``. ``'instantaneous'``: rotations by ``seq.angle``.
 
@@ -311,10 +313,12 @@ def execute(
     dtype, complex_dtype = voxels.dtype, voxels.complex_dtype
 
     _, exponents, duration, pairs = trajectories(plan, seq, voxels)
-    coefficients = rf_coefficients(seq, voxels, pulses)
-    motion, over_repetition = None, None
+    path, motion, over_repetition = None, None, None
     if voxel_motion is not None:
+        if pulses == 'shaped':
+            path = voxel_motion(pulse_times(seq).to(dtype).flatten()).unflatten(0, (len(seq), 3))
         over_repetition, motion = motion_phase(plan, seq, voxels, voxel_motion)
+    coefficients = rf_coefficients(seq, voxels, pulses, path)
     if voxels.shift is not None:
         # Unlike B0, which acts on the dephasing time τ of a state at the readout, the chemical shift rotates
         # the magnetization itself, so it stays with the pool when longitudinal magnetization exchanges.
@@ -341,6 +345,26 @@ def execute(
         if initial_mag is None
         else initial_mag.to(complex_dtype) / 2
     )
+    sample_limits = None
+    regrowth = relax.regrowth
+    if voxels.residence is not None:
+        # All states stay zero until entry. At the first pulse that can act on the packet,
+        # inject its prescribed longitudinal magnetization through the usual Z0 source.
+        entry, _ = voxels.residence
+        times = pulse_times(seq)
+        center = times[:, 1:2]
+        entered = (times[:, 2:3] if pulses == 'shaped' else center) >= entry
+        previous = torch.cat((torch.zeros_like(entered[:1]), entered[:-1]))
+        fresh = initial.real
+        if initial_mag is not None:
+            equilibrium = torch.ones_like(voxels.r1) if voxels.equilibrium is None else voxels.equilibrium
+            elapsed = (center - entry.clamp_min(center[0])).clamp_min(0)
+            recovery = -torch.expm1(-elapsed * voxels.r1)
+            fresh = fresh + (equilibrium / 2 - fresh) * recovery.to(dtype)
+        regrowth = torch.where(previous, regrowth, torch.where(entered, fresh, 0.0))
+        initial = torch.zeros_like(initial)
+        adc_times = event_boundaries(seq)[plan.adc_event + 1]
+        sample_limits = torch.searchsorted(adc_times.detach(), voxels.residence.detach())
     measured_re, measured_im, *_ = Loop.apply(
         plan,
         initial.real.contiguous(),
@@ -349,12 +373,12 @@ def execute(
         coefficients.imag.contiguous(),
         exponents.to(dtype),
         relax.rates,
-        relax.regrowth,
+        regrowth,
         relax.exchange,
         relax.index,
     )
     if relax.exchange is not None:  # the readout decays with the R2 that includes the exchange
         voxels = dataclasses.replace(voxels, r2=relax.rates[-1])
-    signal = readout.measure(plan, pairs, voxels, measured_re, measured_im, motion)
+    signal = readout.measure(plan, pairs, voxels, measured_re, measured_im, motion, sample_limits)
     receiver = seq.adc_phase[plan.adc_event]
     return signal * torch.polar(torch.ones_like(receiver), receiver).to(complex_dtype)[:, None]
