@@ -138,7 +138,7 @@ def merge_grid(seq: EventSequence, voxels: Voxels, tolerance: float) -> tuple[fl
     repetition = torch.repeat_interleave(torch.arange(len(counts)), counts)
     events = torch.cat((seq.gradm.detach().double().cpu(), seq.event_time.detach().double().cpu()[:, None]), 1)
     net = torch.zeros(len(counts), 4, dtype=torch.float64).index_add(0, repetition, events).abs()
-    diffusion = bool(len(pos)) and bool((voxels.d.detach() != 0).any())
+    diffusion = bool(len(pos)) and (voxels.diffusion_tensor is not None or bool((voxels.d.detach() != 0).any()))
     grid = []
     for axis, length in enumerate((*reach.tolist(), rate)):
         bound = tolerance / length if length > 0 else math.inf

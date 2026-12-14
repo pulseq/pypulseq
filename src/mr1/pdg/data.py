@@ -62,6 +62,14 @@ class Voxels:
     pool ``q`` to pool ``p``, the diagonal a loss rate of each pool (e.g. washout). The voxels are then ordered
     `(pools, spatial voxels)` and all pools of a spatial voxel share the unit `m0`. None: independent voxels."""
 
+    diffusion_tensor: torch.Tensor | None = None
+    """Diffusion tensor components (zz, yy, xx, zy, zx, yx), (6, voxels), in m²/s."""
+
+    @property
+    def diffusion_rates(self) -> torch.Tensor:
+        """One or six diffusion rates per voxel."""
+        return self.d[None] if self.diffusion_tensor is None else self.diffusion_tensor
+
     def __post_init__(self) -> None:
         """Check the layout of the pools."""
         if self.exchange is not None:

@@ -90,6 +90,7 @@ Use `backward()` for a scalar objective. For many samples and a few parameters, 
 `torch.func.jvp` or `jacfwd`. For second derivatives, differentiate a forward derivative,
 for example with `jacrev(jacfwd(f))`. The adjoint itself cannot be differentiated again,
 so double backward and `torch.func.hessian` are unsupported.
+See [cramer_rao.py](examples/cramer_rao.py) for a forward-mode Jacobian of a complex signal.
 
 The trajectory in `model.kdata(...)` stays attached to the sequence. For mr2
 `DirectReconstruction`, compute density compensation from a detached trajectory with

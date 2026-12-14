@@ -73,9 +73,10 @@ def exchanged(x: torch.Tensor, propagator: torch.Tensor, rows: int, transpose: b
     transpose
         Apply the transposed propagator, for the adjoint.
     """
-    pools = propagator.shape[0]
+    pools = propagator.shape[-3]
     longitudinal = x[:rows].unflatten(1, (pools, -1))
-    mixed = torch.einsum('qps,nqs->nps' if transpose else 'pqs,nqs->nps', propagator, longitudinal)
+    equation = 'qps,nqs->nps' if transpose else 'pqs,nqs->nps'
+    mixed = torch.einsum(('n' if propagator.ndim == 4 else '') + equation, propagator, longitudinal)
     return torch.cat((mixed.flatten(1), x[rows:]))
 
 
@@ -213,8 +214,10 @@ def forward(
         rows = slice(starts[r + 1], starts[r + 2])
         edges = slice(plan.edge_starts[r + 1], plan.edge_starts[r + 2])
         if exchange is not None and exchange_index is not None and exchange_index[r] >= 0:
-            x_re = exchanged(x_re, exchange[exchange_index[r]], longitudinal[r])
-            x_im = exchanged(x_im, exchange[exchange_index[r]], longitudinal[r])
+            start = exchange_index[r]
+            propagator = exchange[0, start : start + longitudinal[r]] if exchange.ndim == 5 else exchange[start]
+            x_re = exchanged(x_re, propagator, longitudinal[r])
+            x_im = exchanged(x_im, propagator, longitudinal[r])
         x_re, x_im = mix(
             x_re,
             x_im,
@@ -285,7 +288,8 @@ def backward(
             x_re, x_im = values_re[rows], values_im[rows]
             propagator = None
             if exchange is not None and exchange_index is not None and exchange_index[layer] >= 0:
-                propagator = exchange[exchange_index[layer]]
+                start = exchange_index[layer]
+                propagator = exchange[0, start : start + longitudinal[layer]] if exchange.ndim == 5 else exchange[start]
                 before_re, before_im = x_re[: longitudinal[layer]], x_im[: longitudinal[layer]]
                 x_re = exchanged(x_re, propagator, longitudinal[layer])
                 x_im = exchanged(x_im, propagator, longitudinal[layer])
@@ -313,12 +317,17 @@ def backward(
             exponents_gradient[rows] = exponent_gradient @ rates.T
             rates_gradient += exponents[rows].T @ exponent_gradient
             if propagator is not None and exchange_gradient is not None and exchange_index is not None:
-                pools = propagator.shape[0]
+                pools = propagator.shape[-3]
                 pulled_re = adjoint_re[: longitudinal[layer]].unflatten(1, (pools, -1))
                 pulled_im = adjoint_im[: longitudinal[layer]].unflatten(1, (pools, -1))
-                exchange_gradient[exchange_index[layer]] += torch.einsum(
-                    'nps,nqs->pqs', pulled_re, before_re.unflatten(1, (pools, -1))
-                ) + torch.einsum('nps,nqs->pqs', pulled_im, before_im.unflatten(1, (pools, -1)))
+                gradient = (
+                    exchange_gradient[exchange_index[layer]]
+                    if propagator.ndim == 3
+                    else (exchange_gradient[0, start : start + longitudinal[layer]])
+                )
+                equation = 'nps,nqs->pqs' if propagator.ndim == 3 else 'nps,nqs->npqs'
+                gradient += torch.einsum(equation, pulled_re, before_re.unflatten(1, (pools, -1)))
+                gradient += torch.einsum(equation, pulled_im, before_im.unflatten(1, (pools, -1)))
                 adjoint_re = exchanged(adjoint_re, propagator, longitudinal[layer], transpose=True)
                 adjoint_im = exchanged(adjoint_im, propagator, longitudinal[layer], transpose=True)
         if measured[layer]:
@@ -368,7 +377,7 @@ class CudaLoop:
     replay them and return copies of the results.
     """
 
-    def __init__(self, plan: ExecutionPlan, voxel_count: int, dtype: torch.dtype) -> None:
+    def __init__(self, plan: ExecutionPlan, voxel_count: int, dtype: torch.dtype, rate_count: int = 3) -> None:
         """Allocate the static buffers for the arguments of `forward` and `backward`.
 
         Parameters
@@ -379,9 +388,12 @@ class CudaLoop:
             Number of voxels.
         dtype
             Real dtype of the simulation.
+        rate_count
+            Number of diffusion and relaxation rate components.
         """
         self.voxel_count = voxel_count
         self.dtype = dtype
+        self.rate_count = rate_count
         repetitions = len(plan.event_counts)
 
         def zeros(*shape: int) -> torch.Tensor:
@@ -392,8 +404,8 @@ class CudaLoop:
         self.inputs = (
             zeros(repetitions, 6, voxel_count),
             zeros(repetitions, 6, voxel_count),
-            zeros(plan.state_count, 3),
-            zeros(3, voxel_count),
+            zeros(plan.state_count, rate_count),
+            zeros(rate_count, voxel_count),
             zeros(repetitions, voxel_count),
         )
         self.values = (zeros(plan.state_count, voxel_count), zeros(plan.state_count, voxel_count))
@@ -431,7 +443,7 @@ class CudaLoop:
 
 
 def cuda_loop(
-    plan: ExecutionPlan, voxel_count: int, dtype: torch.dtype, exchange: torch.Tensor | None
+    plan: ExecutionPlan, voxel_count: int, dtype: torch.dtype, exchange: torch.Tensor | None, rate_count: int
 ) -> CudaLoop | None:
     """Get the CUDA graphs of the plan for this number of voxels and dtype, or None if the loop runs without.
 
@@ -439,8 +451,12 @@ def cuda_loop(
     """
     if plan.device.type != 'cuda' or not voxel_count or exchange is not None:
         return None
-    if plan.cuda_loop is None or (plan.cuda_loop.voxel_count, plan.cuda_loop.dtype) != (voxel_count, dtype):
-        plan.cuda_loop = CudaLoop(plan, voxel_count, dtype)
+    if plan.cuda_loop is None or (plan.cuda_loop.voxel_count, plan.cuda_loop.dtype, plan.cuda_loop.rate_count) != (
+        voxel_count,
+        dtype,
+        rate_count,
+    ):
+        plan.cuda_loop = CudaLoop(plan, voxel_count, dtype, rate_count)
     return plan.cuda_loop
 
 
@@ -492,7 +508,7 @@ class Loop(torch.autograd.Function):
         # The kernels must not see tensors that require gradients.
         tensors = (initial_re, initial_im, coefficient_re, coefficient_im, exponents, rates, regrowth)
         arguments = tuple(x.detach() for x in tensors)
-        graphs = cuda_loop(plan, len(initial_re), rates.dtype, exchange)
+        graphs = cuda_loop(plan, len(initial_re), rates.dtype, exchange, rates.shape[0])
         if graphs is None:
             propagators = None if exchange is None else exchange.detach()
             values_re, values_im, measured_re, measured_im = forward(plan, *arguments, propagators, exchange_index)
@@ -520,7 +536,7 @@ class Loop(torch.autograd.Function):
             # The kernels must not see tensors that require gradients; the initial value is not needed.
             detached: list[Any] = [None if x is None else x.detach() for x in arguments]
             seed_re, seed_im, values_re, values_im, _, _, *inputs, propagators = detached
-            graphs = cuda_loop(plan, values_re.shape[1], values_re.dtype, propagators)
+            graphs = cuda_loop(plan, values_re.shape[1], values_re.dtype, propagators, inputs[3].shape[0])
             if graphs is None:
                 return backward(plan, values_re, values_im, seed_re, seed_im, *inputs, propagators, exchange_index)
             return graphs.backward(plan, values_re, values_im, seed_re, seed_im, *inputs)

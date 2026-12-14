@@ -14,7 +14,7 @@ from mr2.data.acq_filters import is_image_acquisition
 from mr2.operators.SignalModel import SignalModel
 from typing_extensions import Self
 
-from mr1.model.phantom import MAP_NAMES, SimPhantom, make_voxels, maps_shape
+from mr1.model.phantom import MAP_NAMES, SimPhantom, make_voxels, maps_shape, simulation_dtype
 from mr1.pdg.data import Voxels, VoxelShape
 from mr1.pdg.execute import PulseModel, execute
 from mr1.pdg.graph import ExecutionPlan, Pruning, Tissue, build_plan
@@ -142,6 +142,8 @@ class PDGSignalModel(
         rebuild: Rebuild = 'layout',
         m0_threshold: float | None = 1e-6,
         slice_samples: int = 1,
+        exchange_rate: torch.Tensor | float | None = None,
+        diffusion_tensor: torch.Tensor | None = None,
     ) -> None:
         """Initialize the model.
 
@@ -172,6 +174,10 @@ class PDGSignalModel(
         m0_threshold
             Skip voxels with ``|m0|`` at or below this value. Set to ``None`` to keep all voxels
             (required when optimizing ``m0`` from zero, since masked voxels receive zero gradient).
+        exchange_rate
+            Rate [1/s] from pool 0 to pool 1. The reverse rate follows detailed balance using the equilibrium densities.
+        diffusion_tensor
+            Symmetric positive semidefinite diffusivity [m²/s], with final matrix axes in (z, y, x) coordinates.
         slice_samples
             Simulate every voxel at this many positions along z, spread evenly over its thickness
             ``fov.z / z``. A single position (the default) sees every pulse as at the center of the voxel.
@@ -195,6 +201,8 @@ class PDGSignalModel(
         self.rebuild: Rebuild = rebuild
         self.m0_threshold = m0_threshold
         self.slice_samples = slice_samples
+        self.exchange_rate = None if exchange_rate is None else torch.as_tensor(exchange_rate)
+        self.diffusion_tensor = diffusion_tensor
         self.plan: ExecutionPlan | None = None
         """The execution plan, or None before the first call."""
         self._plan_key: tuple[Any, ...] | None = None
@@ -203,6 +211,10 @@ class PDGSignalModel(
         super()._apply(fn, recurse=recurse)
         if isinstance(self.csm, torch.Tensor) and 'csm' not in self._buffers and 'csm' not in self._parameters:
             self.csm = fn(self.csm)
+        for name in ('exchange_rate', 'diffusion_tensor'):
+            value = getattr(self, name)
+            if isinstance(value, torch.Tensor) and name not in self._buffers and name not in self._parameters:
+                setattr(self, name, fn(value))
         if self.plan is not None:
             device = fn(torch.empty(0, device=self.plan.device)).device
             self.plan = self.plan.to(device)
@@ -239,15 +251,94 @@ class PDGSignalModel(
             The plan, also stored as `plan`.
         """
         maps = _pack_maps(m0, t1, t2, t2dash, adc, b0, relative_b1, initial, chemical_shift, exchange)
+        maps = self._physics_maps(maps)
         events = lower(self.sequence, self.max_pulse_segment).to(m0.device)
         return self._build_plan(maps, events, tissues)
+
+    def _physics_maps(self, maps: Maps) -> Maps:
+        """Expand the tissue grid for the optional diffusion and exchange maps."""
+        if self.diffusion_tensor is None and self.exchange_rate is None:
+            return maps
+        tensor = self.diffusion_tensor
+        m0 = maps['m0']
+        assert m0 is not None
+        shape = maps_shape(maps)
+        if tensor is not None:
+            if tensor.shape[-2:] != (3, 3) or tensor.is_complex() or not tensor.is_floating_point():
+                raise ValueError('diffusion_tensor must contain real floating-point 3 x 3 matrices')
+            scalar_adc = maps.get('adc')
+            if scalar_adc is not None and bool((scalar_adc != 0).any()):
+                raise ValueError('Specify either adc or diffusion_tensor')
+            with torch.no_grad():
+                scale = tensor.abs().amax(dim=(-2, -1))
+                asymmetry = (tensor - tensor.mT).abs().amax(dim=(-2, -1))
+                if not torch.isfinite(tensor).all() or (asymmetry > 1e-6 * scale).any():
+                    raise ValueError('diffusion_tensor must be finite and symmetric')
+                # Bound the batch size passed to cuSOLVER on full-volume maps.
+                invalid_psd = tensor.new_zeros((), dtype=torch.bool)
+                for batch in tensor.reshape(-1, 3, 3).split(8192):
+                    matrix = batch.double()
+                    eigenvalues = torch.linalg.eigvalsh((matrix + matrix.mT) * 0.5)
+                    invalid_psd |= (eigenvalues[:, 0] < -1e-6 * eigenvalues.abs().amax(-1)).any()
+                if invalid_psd:
+                    raise ValueError('diffusion_tensor must be positive semidefinite')
+            m0 = m0.to(torch.promote_types(m0.dtype, tensor.dtype))
+            shape = torch.broadcast_shapes(shape, tensor.shape[:-2])
+        if self.exchange_rate is not None:
+            if maps.get('exchange') is not None:
+                raise ValueError('Specify either exchange or exchange_rate')
+            if self.exchange_rate.is_complex() or self.exchange_rate.dtype == torch.bool:
+                raise ValueError('exchange_rate must be real')
+            m0 = m0.to(torch.promote_types(m0.dtype, self.exchange_rate.dtype))
+            shape = torch.broadcast_shapes(shape, self.exchange_rate.shape)
+            if len(shape) != 4 or shape[0] != 2 or self.exchange_rate.ndim > 3:
+                raise ValueError('exchange_rate requires exactly two tissue pools and a scalar or spatial rate')
+            density = m0.expand(shape).abs()
+            rate = self.exchange_rate.to(device=m0.device)
+            if (
+                not torch.isfinite(rate).all()
+                or (rate < 0).any()
+                or ((density[1] == 0) & (density[0] != 0) & (rate > 0)).any()
+            ):
+                raise ValueError(
+                    'Exchange requires finite nonnegative rates and a populated destination for nonzero flux'
+                )
+            # Detailed balance divides by the destination density twice in the
+            # density derivative. Check both quantities in the execution dtype
+            # before handing a potentially infinite generator to matrix_exp.
+            dtype = simulation_dtype(m0, *maps.values())
+            forward = rate.to(dtype).expand(shape[-3:])
+            source, destination = density.to(dtype)
+            denominator = torch.where(destination > 0, destination, 1)
+            backward = forward * source / denominator
+            with torch.no_grad():
+                if not torch.isfinite(backward / denominator).all() or not torch.isfinite(backward).all():
+                    raise ValueError('Reverse exchange rate or its density derivative exceeds the simulation precision')
+            # The PDG readout applies the entire pathway history to the receiving pool.
+            # Its deferred phase and reversible dephasing must agree across transferring pools.
+            transferring = (rate > 0) & (density[0] > 0)
+            for name in ('b0', 't2dash'):
+                field = maps.get(name)
+                if field is not None:
+                    a, b = field.expand(shape).unbind()
+                    if (transferring & (a != b)).any():
+                        raise ValueError(f'Longitudinal exchange requires shared {name} across exchanging pools')
+            zero = torch.zeros_like(forward)
+            phase = m0 / torch.where(m0.abs() > 0, m0.abs(), 1)
+            maps = dict(
+                maps,
+                pool_phase=phase,
+                exchange=torch.stack((torch.stack((zero, backward)), torch.stack((forward, zero)))),
+            )
+            m0 = m0.abs()
+        return dict(maps, m0=m0.expand(shape), diffusion_tensor=tensor)
 
     def _plan_rebuild_key(self, events: EventSequence, maps: Maps, device: torch.device) -> tuple[Any, ...]:
         """Get what the plan depends on besides the parameters: the event layout, the voxel grid and the settings."""
         adc = bytes(events.adc.tolist())
         grid = tuple(maps_shape(maps)[-3:])
         settings = (self.pruning, self.pulses, self.voxel_shape, self.fov.zyx, self.slice_samples)
-        return (events.event_counts, device, adc, grid, *settings)
+        return (events.event_counts, device, adc, grid, maps.get('diffusion_tensor') is not None, *settings)
 
     def _build_plan(
         self, maps: Maps, events: EventSequence, tissues: SequenceType[Tissue] | None = None
@@ -391,6 +482,7 @@ class PDGSignalModel(
         self, maps: Maps, acquisition_filter_criterion: AcquisitionFilter | None = is_image_acquisition
     ) -> tuple[torch.Tensor, EventSequence, ReadoutLayout]:
         """Simulate; return the data, the lowered sequence and the readout layout of the current sequence."""
+        maps = self._physics_maps(maps)
         device = maps['m0'].device  # ty: ignore[missing-union-attribute]
         events = lower(self.sequence, self.max_pulse_segment).to(device)
         plan = self.plan

@@ -28,7 +28,7 @@ def grid_shape(*maps: torch.Tensor | None) -> torch.Size:
 
 def maps_shape(maps: Mapping[str, torch.Tensor | None]) -> torch.Size:
     """Shape `(*tissues, z, y, x)` of parameter maps by name; the exchange rates have other dimensions."""
-    return grid_shape(*(value for name, value in maps.items() if name != 'exchange'))
+    return grid_shape(*(value for name, value in maps.items() if name not in ('exchange', 'diffusion_tensor')))
 
 
 def simulation_dtype(*maps: torch.Tensor | None) -> torch.dtype:
@@ -104,6 +104,15 @@ def make_voxels(
         else:
             value = value.to(device=device, dtype=target)
         flat[name] = value.expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
+    tensor = maps.get('diffusion_tensor')
+    if tensor is not None:
+        matrix = tensor.to(device, dtype)
+        matrix = (matrix + matrix.mT) * 0.5
+        for index, (i, j) in enumerate(((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))):
+            flat[f'd{index}'] = matrix[..., i, j].expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
+    phase = maps.get('pool_phase')
+    if phase is not None:
+        flat['pool_phase'] = phase.to(device).expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
     grid, tissues = shape[-3:], math.prod(shape[:-3])
     spatial = (grid[0] * slice_samples, *grid[1:])  # as simulated
     if exchange is not None:
@@ -160,11 +169,12 @@ def make_voxels(
         pools['shift'] = flat['chemical_shift']
     return Voxels(
         # the positions within a voxel share its magnetization
-        m0=(torch.ones_like(flat['m0']) if absolute else flat['m0']) / slice_samples,
+        m0=(flat.get('pool_phase', torch.ones_like(flat['m0'])) if absolute else flat['m0']) / slice_samples,
         r1=r1,
         r2=r2,
         r2dash=r2dash,
         d=flat['adc'],
+        diffusion_tensor=None if tensor is None else torch.stack([flat[f'd{i}'] for i in range(6)]),
         b0=flat['b0'],
         b1=flat['relative_b1'].conj(),  # the engine's sense of rotation, see `mr1.pdg.lowering`
         pos=pos,

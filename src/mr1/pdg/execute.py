@@ -31,6 +31,21 @@ def within_repetitions(plan: ExecutionPlan, values: torch.Tensor) -> torch.Tenso
     return total - before[plan.event_repetition]
 
 
+def _symmetric_products(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """Packed symmetric outer product; off-diagonal entries include both permutations."""
+    return torch.stack(
+        (
+            a[:, 0] * b[:, 0],
+            a[:, 1] * b[:, 1],
+            a[:, 2] * b[:, 2],
+            a[:, 0] * b[:, 1] + a[:, 1] * b[:, 0],
+            a[:, 0] * b[:, 2] + a[:, 2] * b[:, 0],
+            a[:, 1] * b[:, 2] + a[:, 2] * b[:, 1],
+        ),
+        dim=1,
+    )
+
+
 def trajectories(
     plan: ExecutionPlan, seq: EventSequence, voxels: Voxels
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, readout.Pairs]:
@@ -58,9 +73,15 @@ def trajectories(
     end = within_repetitions(plan, step)
     k_start, k_end, duration = (end - step)[:, :3], end[:, :3], step[:, 3]
     first = within_repetitions(plan, duration[:, None] * (k_start + k_end) / 2)  # ∫ k dt
+
+    def product(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        if voxels.diffusion_tensor is None:
+            return (a * b).sum(1, keepdim=True)
+        return _symmetric_products(a, b)
+
     second = within_repetitions(
-        plan, duration * (k_start.square() + k_start * k_end + k_end.square()).sum(1) / 3
-    )  # ∫ |k|² dt
+        plan, duration[:, None] * (product(k_start, k_start) + product(k_start, k_end) + product(k_end, k_end)) / 3
+    )
     total, first_total, second_total = end[plan.last_event], first[plan.last_event], second[plan.last_event]
 
     # A state starts at sign · (start of its parent + what the parent moved in its repetition). This
@@ -78,14 +99,14 @@ def trajectories(
     # transverse states and 4π² |k0|² t for longitudinal ones, and the time for R1 or R2.
     four_pi2 = 4 * math.pi**2
     time = total[repetition, 3]
-    b_longitudinal = four_pi2 * k0.square().sum(1) * time
-    b_transverse = b_longitudinal + four_pi2 * (2 * (k0 * first_total[repetition]).sum(1) + second_total[repetition])
+    b_longitudinal = four_pi2 * product(k0, k0) * time[:, None]
+    b_transverse = b_longitudinal + four_pi2 * (2 * product(k0, first_total[repetition]) + second_total[repetition])
     zero = torch.zeros_like(time)
-    exponents = torch.stack(
+    exponents = torch.cat(
         (
-            torch.where(plan.transverse, b_transverse, b_longitudinal),
-            torch.where(plan.transverse, zero, time),
-            torch.where(plan.transverse, time, zero),
+            torch.where(plan.transverse[:, None], b_transverse, b_longitudinal),
+            torch.where(plan.transverse, zero, time)[:, None],
+            torch.where(plan.transverse, time, zero)[:, None],
         ),
         dim=1,
     )
@@ -95,11 +116,14 @@ def trajectories(
     state, event = plan.pair_state, plan.pair_event
     k = k0[state] + end[event, :3]
     time = end[event, 3]
+    b = four_pi2 * (
+        product(k0[state], k0[state]) * time[:, None] + 2 * product(k0[state], first[event]) + second[event]
+    )
     pairs = readout.Pairs(
         tau=kt[state, 3] + time,
         k=k,
         time=time,
-        b=four_pi2 * (k0[state].square().sum(1) * time + 2 * (k0[state] * first[event]).sum(1) + second[event]),
+        b=b.squeeze(1),
         scale=voxels.dephasing(k.to(voxels.dtype)),
     )
     return kt, exponents, total[:, 3], pairs
@@ -120,7 +144,9 @@ class Relaxation:
     """Propagator of the repetition before each pulse; -1 before the first pulse, which reads the initial state."""
 
 
-def relaxation(voxels: Voxels, duration: torch.Tensor) -> Relaxation:
+def relaxation(
+    voxels: Voxels, duration: torch.Tensor, plan: ExecutionPlan | None = None, exponents: torch.Tensor | None = None
+) -> Relaxation:
     """Get the relaxation and exchange of the voxels over repetitions of ``duration`` `(repetitions,)` [s].
 
     Without exchange, each state decays with its rate and ``Z(0, 0)`` regrows towards the equilibrium. With
@@ -135,6 +161,8 @@ def relaxation(voxels: Voxels, duration: torch.Tensor) -> Relaxation:
         The voxels.
     duration
         Duration of every repetition [s]; the last one is not followed by a pulse.
+    plan, exponents
+        Plan and pathway exponents for joint longitudinal diffusion and exchange.
     """
     dtype = voxels.dtype
     before = duration[:-1].double()  # the repetition before pulse r is repetition r - 1
@@ -142,7 +170,10 @@ def relaxation(voxels: Voxels, duration: torch.Tensor) -> Relaxation:
     first = torch.zeros_like(voxels.r1)[None]
     if voxels.exchange is None:
         regrowth = -torch.expm1(-before[:, None] * voxels.r1.double()) * equilibrium.double() / 2
-        return Relaxation(torch.stack((voxels.d, voxels.r1, voxels.r2)), torch.cat((first, regrowth.to(dtype))))
+        return Relaxation(
+            torch.cat((voxels.diffusion_rates, voxels.r1[None], voxels.r2[None])),
+            torch.cat((first, regrowth.to(dtype))),
+        )
     rate = voxels.exchange.double()
     pools = rate.shape[0]
     eye = torch.eye(pools, dtype=torch.bool, device=rate.device)[..., None]
@@ -165,6 +196,29 @@ def relaxation(voxels: Voxels, duration: torch.Tensor) -> Relaxation:
         propagator[..., :pools, pools].transpose(1, 2).reshape(len(unique), len(voxels)).index_select(0, inverse) / 2
     )
     exchange = propagator[..., :pools, :pools].permute(0, 2, 3, 1)
+    index = (-1, *inverse.tolist())
+    if (
+        plan is not None
+        and exponents is not None
+        and (voxels.diffusion_tensor is not None or differentiated(voxels.d) or bool(voxels.d.detach().any()))
+        and len(before)
+    ):
+        # Longitudinal pathways retain k during a repetition. Exchange and pool-specific
+        # diffusion act simultaneously, so each pathway needs its own propagator.
+        indices = [-1]
+        matrices = []
+        start = 0
+        for layer, dt in enumerate(before, 1):
+            count = plan.longitudinal_counts[layer]
+            rows = slice(plan.layer_starts[layer], plan.layer_starts[layer] + count)
+            attenuation = (exponents[rows, :-2] @ voxels.diffusion_rates.double()).reshape(count, pools, rate.shape[-1])
+            diagonal = torch.diag_embed(attenuation.transpose(1, 2))
+            matrices.append(torch.linalg.matrix_exp(generator.permute(2, 0, 1) * dt - diagonal).permute(0, 2, 3, 1))
+            indices.append(start)
+            start += count
+        # Extra leading dimension distinguishes state-specific from shared propagators in the loop.
+        exchange = torch.cat(matrices)[None]
+        index = tuple(indices)
     # Transverse magnetization leaves a pool with the exchange to pools of another shift.
     leaving = loss
     if voxels.shift is not None:
@@ -172,10 +226,10 @@ def relaxation(voxels: Voxels, duration: torch.Tensor) -> Relaxation:
         leaving = loss + torch.where(shift[:, None] != shift[None, :], transfer, 0).sum(0)  # (to, from, spatial)
     r2 = voxels.r2.double() + leaving.flatten()
     return Relaxation(
-        torch.stack((voxels.d, torch.zeros_like(voxels.r1), r2.to(dtype))),
+        torch.cat((voxels.diffusion_rates, torch.zeros_like(voxels.r1)[None], r2.to(dtype)[None])),
         torch.cat((first, regrowth.to(dtype))),
         exchange.to(dtype).contiguous(),
-        (-1, *inverse.tolist()),
+        index,
     )
 
 
@@ -271,7 +325,10 @@ def execute(
         coefficients = coefficients * torch.stack((moved, one, moved, one, moved.conj(), one), dim=1)
 
     # Relaxation in the repetition before every pulse; Z stands for Mz / 2.
-    relax = relaxation(voxels, duration)
+    relax = relaxation(voxels, duration, plan, exponents)
+    if relax.exchange is not None and relax.exchange.ndim == 5:
+        diffusion = torch.where(plan.transverse[:, None], exponents[:, :-2], 0.0)
+        exponents = torch.cat((diffusion, exponents[:, -2:]), dim=1)
     if initial_mag is None:
         initial_mag = voxels.initial
     initial = (
@@ -292,7 +349,7 @@ def execute(
         relax.index,
     )
     if relax.exchange is not None:  # the readout decays with the R2 that includes the exchange
-        voxels = dataclasses.replace(voxels, r2=relax.rates[2])
+        voxels = dataclasses.replace(voxels, r2=relax.rates[-1])
     signal = readout.measure(plan, pairs, voxels, measured_re, measured_im, motion)
     receiver = seq.adc_phase[plan.adc_event]
     return signal * torch.polar(torch.ones_like(receiver), receiver).to(complex_dtype)[:, None]
