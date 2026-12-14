@@ -33,14 +33,21 @@ def cartesian_phase_encoding(
 
 
 def variable_density_spiral(
-    system: pp.Opts, n_interleaves: int, fov_coefficients: list[float], max_kspace_radius: float
+    system: pp.Opts,
+    n_interleaves: int,
+    fov_coefficients: list[float],
+    max_kspace_radius: float,
+    limits_fraction: float = 0.9,
 ) -> np.ndarray:
-    """Design a variable-density spiral at 90 % of the gradient limits; returns the gradient waveform [Hz/m].
+    """Design a variable-density spiral; returns the gradient waveform [Hz/m].
 
-    The FOV varies with the k-space radius as ``sum(c_i (k / k_max)**i)`` [Hargreaves, vdsmex].
+    The FOV varies with the k-space radius as ``sum(c_i (k / k_max)**i)`` [Hargreaves, vdsmex]. The spiral
+    uses the fraction `limits_fraction` of the gradient amplitude and slew rate limits of `system`.
     """
-    max_slew = system.max_slew * 0.9
-    max_grad = system.max_grad * 0.9
+    if not 0 < limits_fraction <= 1:
+        raise ValueError('limits_fraction must be in (0, 1]')
+    max_slew = system.max_slew * limits_fraction
+    max_grad = system.max_grad * limits_fraction
     raster = rasters(system).grad
     oversampling = 12
     dt = raster / oversampling
