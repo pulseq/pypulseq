@@ -62,6 +62,9 @@ Library sequences round times to the scanner raster and pass gradients straight 
 For continuous timing, build your own sequence with `pp.Opts.continuous()`, give sampled pulses
 and gradients an explicit `dwell`, then use `seq.snap(system)` to put it on the scanner rasters.
 
+For RF design, use `pp.rf.slr`, `pp.rf.small_tip` or `pp.rf.spsp`. Check the resulting rotation
+with `pp.rf.profile`. See the [pulse design examples](examples/README.md).
+
 ## Simulate tissue maps
 
 `PDGSignalModel` uses phase distribution graphs

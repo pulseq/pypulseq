@@ -22,12 +22,13 @@ dependencies = [
     "torch>=2.3.1",
     "torchvision",  # from the CUDA index together with torch; mr2 imports it
     "mrtwo",
+    "scipy>=1.10",  # linear programs for the spectral filters of mr1.seq.rf; mr2 needs it too
     "typing-extensions>=4.15",  # TypedDict(extra_items=...)
 ]
 
 [project.optional-dependencies]
 pypulseq = ["pypulseq>=1.5"]  # Sequence.from_pypulseq
-tests = ["pytest", "pytest-cov", "pre-commit", "pypulseq>=1.5", "scipy"]  # pypulseq as a reference
+tests = ["pytest", "pytest-cov", "pre-commit", "pypulseq>=1.5"]  # pypulseq as a reference
 notebooks = ["ipykernel", "matplotlib", "jupytext"]
 dev = ["mr1[tests, notebooks]", "maturin>=1.7,<2", "ruff", "ty"]
 

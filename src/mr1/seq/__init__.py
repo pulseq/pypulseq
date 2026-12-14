@@ -4,6 +4,7 @@ The constructors have pypulseq's names, so pypulseq scripts run with ``import mr
 after the small changes in ``docs/migrating_from_pypulseq.md``.
 """
 
+from mr1.seq import rf
 from mr1.seq.analysis import Issue
 from mr1.seq.definitions import Definitions
 from mr1.seq.events import ADC, RF, ArbitraryGradient, Delay, Event, Label, SoftDelay, TrapezoidGradient, Trigger
@@ -66,6 +67,7 @@ __all__ = [
     'make_soft_delay',
     'make_trapezoid',
     'make_trigger',
+    'rf',
     'rotate',
     'round_to_raster',
     'scale_grad',

@@ -76,8 +76,9 @@ def _slice_select(
     system: Opts,
     max_grad: float | None,
     max_slew: float | None,
+    channel: str = 'z',
 ) -> tuple[TrapezoidGradient, TrapezoidGradient]:
-    """Make the slice-select gradient of a pulse and its rephaser.
+    """Make the slice-select gradient of a pulse and its rephaser, on the gradient `channel`.
 
     The pulse is delayed onto the flat top; call `raise_delay_to_dead_time` first so the gradient
     delay stays on the gradient raster.
@@ -85,9 +86,11 @@ def _slice_select(
     if slice_thickness is None or not slice_thickness > 0:
         raise ValueError('A slice thickness is needed for the slice-select gradient')
     area = bandwidth / slice_thickness * duration
-    gz = make_trapezoid('z', flat_time=duration, flat_area=area, max_grad=max_grad, max_slew=max_slew, system=system)
+    gz = make_trapezoid(
+        channel, flat_time=duration, flat_area=area, max_grad=max_grad, max_slew=max_slew, system=system
+    )
     rephaser = make_trapezoid(
-        'z',
+        channel,
         area=-area * (1 - center_pos) - 0.5 * (gz.area - area),
         max_grad=max_grad,
         max_slew=max_slew,
