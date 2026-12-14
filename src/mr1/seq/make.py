@@ -23,6 +23,7 @@ from mr1.seq.events import (
     Delay,
     Gradient,
     Label,
+    RFShim,
     Scalar,
     SoftDelay,
     TrapezoidGradient,
@@ -554,6 +555,20 @@ def make_label(label: str, value: int, operation: Literal['SET', 'INC'] = 'SET')
         ``'SET'`` or ``'INC'``.
     """
     return Label(label, value, operation)
+
+
+def make_rf_shim(weights: torch.Tensor | SequenceType[complex]) -> RFShim:
+    """Create an RF shim: complex transmit weights of the RF pulse in the same block, like MATLAB's ``mr.makeRfShim``.
+
+    Parameters
+    ----------
+    weights
+        One complex weight per transmit channel, `(channels,)`; a real or complex tensor is used as it is, so
+        one that requires gradients stays a parameter of the sequence.
+    """
+    if not isinstance(weights, torch.Tensor):
+        weights = torch.as_tensor(weights, dtype=torch.complex128)
+    return RFShim(weights)
 
 
 def make_trigger(

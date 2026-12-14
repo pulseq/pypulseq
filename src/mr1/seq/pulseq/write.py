@@ -1,7 +1,7 @@
 """Writing Pulseq 1.5 files.
 
 Events and shapes become library rows, one per distinct value (as pypulseq and MATLAB do);
-labels, triggers, soft delays and rotations become extensions. The file is signed with MD5.
+labels, triggers, soft delays, rotations and RF shims become extensions. The file is signed with MD5.
 """
 
 from __future__ import annotations
@@ -180,6 +180,11 @@ class _Writer:
                     'ROTATIONS', tuple(_number(q + 0.0) for q in rotation_to_quaternion(block.rotation))
                 )  # no -0
             )
+        if block.rf_shim is not None:
+            weights = block.rf_shim.weights.detach().cpu().to(torch.complex128)
+            weights = torch.complex(weights.real + 0.0, weights.imag + 0.0)  # no -0: the phase of -1 is π
+            pairs = torch.stack((weights.abs(), weights.angle()), 1).flatten().tolist()  # as MATLAB: phase in (-π, π]
+            entries.append(self.extension('RF_SHIMS', (len(weights), *(_number(v) for v in pairs))))
         list_id = 0
         for name, ref in reversed(entries):  # linked list, terminated by 0
             list_id = self.extension_lists.setdefault(
@@ -223,8 +228,7 @@ def format_sequence(seq: Sequence) -> str:
         )
         block_rows.append((number, round(ticks), *ids))
     definitions = writer.definitions
-    rotations = 'ROTATIONS' in writer.extension_tables
-    if rotations:
+    if 'ROTATIONS' in writer.extension_tables:  # RF shims are optional for interpreters, as in MATLAB Pulseq
         req_raw = definitions.get('RequiredExtensions', '')
         required = (
             req_raw.split()
@@ -236,7 +240,8 @@ def format_sequence(seq: Sequence) -> str:
         definitions['RequiredExtensions'] = ' '.join(dict.fromkeys([*required, 'ROTATIONS']))
 
     out = ['# Pulseq sequence file', '# Created by mr1', '', '[VERSION]', 'major 1', 'minor 5']
-    out += [f'revision {1 if rotations else 0}', '']
+    revision = int(any(name in writer.extension_tables for name in ('ROTATIONS', 'RF_SHIMS')))  # new in 1.5.1
+    out += [f'revision {revision}', '']
     out += ['[DEFINITIONS]', *(f'{key} {_definition(value)}' for key, value in sorted(definitions.items())), '']
     out += _section(['# NUM DUR RF  GX  GY  GZ  ADC  EXT'], '[BLOCKS]', [(row[0], row[1:]) for row in block_rows])
     out += _section(
@@ -291,7 +296,8 @@ def write(seq: Sequence, path: str | PathLike) -> None:
 
     The rasters come from ``seq.system``, else from the definitions, else the defaults of
     `mr1.seq.Opts`; block durations and event times must lie on them. Distinct values become
-    one library row each; rotations are written as the ROTATIONS extension (version 1.5.1).
+    one library row each; rotations and RF shims are written as the ROTATIONS and RF_SHIMS
+    extensions (version 1.5.1).
     Labels are written as operations, as stored on the blocks.
 
     Parameters

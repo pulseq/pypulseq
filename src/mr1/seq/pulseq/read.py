@@ -33,6 +33,7 @@ from mr1.seq.events import (
     ArbitraryGradient,
     Gradient,
     Label,
+    RFShim,
     SoftDelay,
     TrapezoidGradient,
     Trigger,
@@ -456,6 +457,12 @@ class _Reader:
                 offset=as_float64(offset * 1e-6),
                 factor=as_float64(factor),
             )
+        if name == 'RF_SHIMS':
+            values = line.numbers()
+            if len(values) < 2 or values[1] < 1 or len(values) != 2 + 2 * line.integer(values[1], 'the channel count'):
+                raise line.error('expected "id channels (magnitude phase) per channel" for RF_SHIMS')
+            magnitude, phase = torch.tensor(values[2:], dtype=torch.float64).reshape(-1, 2).unbind(1)
+            return RFShim(torch.polar(magnitude, phase))
         # ROTATIONS
         _, w, x, y, z = line.numbers(5)
         norm = math.sqrt(w * w + x * x + y * y + z * z)
@@ -543,7 +550,7 @@ def parse(text: str, larmor_frequency: float | None = None) -> Sequence:
             increments = [o for n, o in objects if n == 'LABELINC' and isinstance(o, Label)]
             block['labels'] = (*sets, *increments)  # all sets, then all increments, as the specification
             block['triggers'] = tuple(o for n, o in objects if n == 'TRIGGERS' and isinstance(o, Trigger))
-            for name, slot in (('DELAYS', 'soft_delay'), ('ROTATIONS', 'rotation')):
+            for name, slot in (('DELAYS', 'soft_delay'), ('ROTATIONS', 'rotation'), ('RF_SHIMS', 'rf_shim')):
                 found = [o for n, o in objects if n == name]
                 if len(found) > 1:
                     raise line.error(f'a block has at most one {name} extension')
@@ -576,7 +583,7 @@ def read(path: str | PathLike, larmor_frequency: float | None = None) -> Sequenc
     """Read a Pulseq file, version 1.4 or 1.5.
 
     Events with the same ID become one object shared by the blocks that play them. Labels,
-    triggers, soft delays and rotations (as `mr2.data.Rotation`) are read; unknown extensions
+    triggers, soft delays, rotations (as `mr2.data.Rotation`) and RF shims are read; unknown extensions
     are ignored with a warning. A ``.seq`` file does not record the field strength, so give the
     Larmor frequency for ppm offsets.
 

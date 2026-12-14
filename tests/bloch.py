@@ -56,7 +56,7 @@ def simulate(
     b0
         Off-resonance [Hz] `(voxels,)`.
     b1
-        Complex relative transmit field `(voxels,)`.
+        Complex relative transmit field `(voxels,)`, or of every pulse `(pulses, voxels)`.
     t1, t2
         Relaxation times [s].
     step
@@ -90,7 +90,7 @@ def simulate_pools(
     b0
         Off-resonance [Hz] `(voxels,)`.
     b1
-        Complex relative transmit field `(voxels,)`.
+        Complex relative transmit field `(voxels,)`, or of every pulse `(pulses, voxels)`.
     shift
         Chemical shift of each pool [Hz].
     t1, t2
@@ -113,12 +113,14 @@ def simulate_pools(
     moment = timing.moments(edges).diff(dim=0)
 
     rf = torch.zeros(steps, dtype=torch.complex128)
+    rf_pulse = torch.zeros(steps, dtype=torch.long)  # the pulse playing at every step
     *_, pulse_shapes = lowering.pulses(timing, seq.larmor_frequency, None)
     for rep, (block, pulse) in enumerate(zip(timing.rf_blocks, timing.rfs, strict=True)):
         first = float(start[block] + pulse.delay) / step
         rot = pulse_shapes.repetition_rotation(rep)
         assert abs(first - round(first)) < 1e-6 and abs(float(pulse.dwell) - step) < 1e-12, 'RF off the time grid'
         rf[round(first) : round(first) + len(rot)] = rot
+        rf_pulse[round(first) : round(first) + len(rot)] = rep
 
     adc_time, adc_phase, _ = lowering.adc_samples(timing, seq.larmor_frequency)
     sample_step = adc_time.double() / step
@@ -152,7 +154,7 @@ def simulate_pools(
             out[k] = (torch.complex(m[..., 0], m[..., 1]) * torch.exp(1j * adc_phase[k].double())).T
         if i == steps:
             break
-        field = (rf[i] * b1)[:, None].expand(-1, pools)
+        field = (rf[i] * (b1 if b1.ndim == 1 else b1[rf_pulse[i]]))[:, None].expand(-1, pools)
         # Precession exp(-2πi f t) of Mx + i My is a right-handed rotation by -2π f t about z.
         z = -2 * math.pi * ((moment[i] @ pos.T)[:, None] + off_resonance * step)
         m = relax(m)
@@ -186,16 +188,17 @@ def simulate_pulseq(
     b0
         Off-resonance [Hz] `(voxels,)`.
     b1
-        Complex relative transmit field `(voxels,)`.
+        Complex relative transmit field `(voxels,)`, or of every pulse `(pulses, voxels)`.
     step
         Time step [s].
     """
     timing = lowering.Timing(seq)
     start = timing.start
     steps = round(float(start[-1] + timing.duration[-1]) / step)
+    rf_pulse = torch.zeros(steps, dtype=torch.long)  # the pulse playing at every step
     moment = timing.moments(torch.arange(steps + 1, dtype=torch.float64) * step).diff(dim=0)
     rf = torch.zeros(steps, dtype=torch.complex128)
-    for block, pulse in zip(timing.rf_blocks, timing.rfs, strict=True):
+    for p, (block, pulse) in enumerate(zip(timing.rf_blocks, timing.rfs, strict=True)):
         assert not pulse.explicit, 'RF with a time shape'
         first, dwell = float(start[block] + pulse.delay) / step, float(pulse.dwell)
         cells = round(dwell / step)
@@ -204,6 +207,7 @@ def simulate_pulseq(
         time = (torch.arange(len(pulse.signal), dtype=torch.float64) + 0.5) * dwell
         samples = pulse.signal.to(torch.complex128) * torch.exp(1j * (phase + 2 * math.pi * frequency * time))
         rf[round(first) : round(first) + cells * len(samples)] = (2 * math.pi * step * samples).repeat_interleave(cells)
+        rf_pulse[round(first) : round(first) + cells * len(samples)] = p
     sample_at: dict[int, int] = {}
     demodulation = []
     for block, adc in zip(timing.adc_index.tolist(), timing.adcs, strict=True):
@@ -226,6 +230,6 @@ def simulate_pulseq(
             out[k] = torch.complex(m[:, 0], m[:, 1]) * receiver[k]
         if i == steps:
             break
-        field = rf[i] * b1
+        field = rf[i] * (b1 if b1.ndim == 1 else b1[rf_pulse[i]])
         m = _rotate(m, torch.stack((field.real, field.imag, 2 * math.pi * (moment[i] @ pos.T + b0 * step)), -1))
     return out

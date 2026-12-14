@@ -53,6 +53,7 @@ def make_voxels(
     voxel_shape: VoxelShape = 'sinc',
     m0_threshold: float | None = 1e-6,
     slice_samples: int = 1,
+    transmit: torch.Tensor | None = None,
 ) -> Voxels:
     """Flatten parameter maps on a voxel grid into the voxels to simulate.
 
@@ -79,6 +80,9 @@ def make_voxels(
         Simulate every voxel at this many positions along z, spread evenly over its thickness ``fov.z / z``,
         each with an equal share of its magnetization. Resolves the profile of slice-selective pulses
         within a voxel.
+    transmit
+        Transmit field of each channel `(channels, z, y, x)`, real or complex, relative to ``relative_b1``
+        (its phase adds to the pulse phase), for RF shims: see `mr1.pdg.Voxels.transmit`. None: one channel.
 
     Returns
     -------
@@ -141,6 +145,12 @@ def make_voxels(
         coil = coil_data[0].broadcast_to((coil_data.shape[1], *grid)).repeat_interleave(slice_samples, 1)
         coil = coil.reshape(coil_data.shape[1], -1)
     coil = coil.to(device=device, dtype=dtype.to_complex()).repeat(1, tissues)
+    if transmit is not None:
+        if transmit.ndim != 4 or transmit.shape[0] == 0:
+            raise ValueError(f'The transmit field needs shape (channels, z, y, x), got {tuple(transmit.shape)}')
+        transmit = transmit.to(device=device, dtype=dtype.to_complex()).broadcast_to((transmit.shape[0], *grid))
+        transmit = transmit.repeat_interleave(slice_samples, 1).reshape(transmit.shape[0], -1).repeat(1, tissues)
+        transmit = transmit.conj()  # the engine's sense of rotation, like b1
     # Magnetization of a voxel: a pool without any can still receive it by exchange.
     magnetization = torch.maximum(flat['m0'].detach().abs(), flat['initial'].detach().abs())
     if exchange is not None:
@@ -150,6 +160,8 @@ def make_voxels(
         flat = {name: value.index_select(0, keep) for name, value in flat.items()}
         pos = pos.index_select(0, keep)
         coil = coil.index_select(1, keep)
+        if transmit is not None:
+            transmit = transmit.index_select(1, keep)
         magnetization = magnetization.index_select(0, keep)
         if component is not None:
             component = component.index_select(0, keep)
@@ -182,6 +194,7 @@ def make_voxels(
         nyquist=matrix / (2 * fov_zyx),
         voxel_shape=voxel_shape,
         component=component,
+        transmit=transmit,
         **pools,
     )
 
@@ -357,6 +370,11 @@ class SimPhantom(Dataclass):
         """Parameter maps by name, the keyword arguments of `mr1.PDGSignalModel`."""
         return {name: getattr(self, name) for name in MAP_NAMES}
 
-    def voxels(self, csm: CsmData | torch.Tensor | None = None, m0_threshold: float | None = 1e-6) -> Voxels:
+    def voxels(
+        self,
+        csm: CsmData | torch.Tensor | None = None,
+        m0_threshold: float | None = 1e-6,
+        transmit: torch.Tensor | None = None,
+    ) -> Voxels:
         """Flatten the phantom into the voxels to simulate, see `make_voxels`."""
-        return make_voxels(self.maps(), self.fov, csm, self.voxel_shape, m0_threshold)
+        return make_voxels(self.maps(), self.fov, csm, self.voxel_shape, m0_threshold, transmit=transmit)

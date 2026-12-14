@@ -30,6 +30,47 @@ if TYPE_CHECKING:
 B1_QUANTILES = (0.0, 0.5, 1.0)
 """The prepass runs at these quantiles of the |B1| distribution of the voxels, weighted by |m0|."""
 
+SHIM_VOXELS = 8
+"""With RF shims that give the pulses different transmit fields, the prepass runs at up to this many voxels."""
+
+SHIM_TOLERANCE = 1e-3
+"""Fields closer than this, relative to the largest, count as the same in the choice of `SHIM_VOXELS`."""
+
+
+def b1_quantiles(magnitude: torch.Tensor, m0: torch.Tensor) -> torch.Tensor:
+    """Get the voxels at `B1_QUANTILES` of the transmit field magnitude, weighted by ``m0`` (nonnegative, not all 0).
+
+    Voxels without m0 do not count.
+    """
+    voxel = (m0 > 0).nonzero().flatten()
+    magnitude, order = magnitude[voxel].sort()
+    weight = m0[voxel][order].cumsum(0)
+    quantiles = torch.tensor(B1_QUANTILES, dtype=weight.dtype, device=weight.device) * weight[-1]
+    return voxel[order[torch.searchsorted(weight, quantiles).clamp(max=len(weight) - 1)]]
+
+
+def shim_voxels(fields: torch.Tensor, m0: torch.Tensor) -> torch.Tensor:
+    """Get up to `SHIM_VOXELS` voxels whose transmit fields `(shims, voxels)` together cover those of all voxels.
+
+    Farthest-point sampling of the voxels with m0, from the strongest field, in the space of the fields of all
+    shims at once: the combinations matter, an excitation by one shim and a refocusing by another need a voxel
+    with both. Each voxel's fields are rotated so that the strongest is real: a phase common to all pulses does
+    not change the magnitude of any state.
+    """
+    voxel = (m0 > 0).nonzero().flatten()
+    field = fields[:, voxel].T
+    field = field * torch.sgn(field.gather(1, field.abs().argmax(1, keepdim=True))).conj()
+    norm = torch.linalg.vector_norm(field, dim=1)
+    chosen = [int(norm.argmax())]
+    distance = torch.linalg.vector_norm(field - field[chosen[0]], dim=1)
+    while len(chosen) < SHIM_VOXELS:
+        far = int(distance.argmax())
+        if not bool(distance[far] > SHIM_TOLERANCE * norm.max()):
+            break
+        chosen.append(far)
+        distance = torch.minimum(distance, torch.linalg.vector_norm(field - field[far], dim=1))
+    return voxel[torch.tensor(chosen, device=voxel.device)]
+
 
 def readout_pairs(
     measured_counts: np.ndarray, adc_counts: np.ndarray
@@ -273,8 +314,11 @@ def build_plan(
     voxels
         Voxels whose B1 distribution (quantiles weighted by ``|m0|``), Nyquist frequency, voxel shape
         and chemical shifts the prepass uses: with chemical shifts, every tissue gets one prepass per
-        shift, with the flip angles that pool sees (`mr1.pdg.pulses.pool_pulses`). None: homogeneous B1,
-        no intra-voxel dephasing, one pool.
+        shift, with the flip angles that pool sees (`mr1.pdg.pulses.pool_pulses`). With RF shims that give
+        the pulses different transmit fields (`mr1.pdg.Voxels.transmit_fields`), the prepass runs at a few
+        voxels that cover the combinations of these fields (`shim_voxels`), each with the flip angle and phase
+        that every pulse has there.
+        None: homogeneous B1 without RF shims, no intra-voxel dephasing, one pool.
     pruning
         Which states to keep.
     pulses
@@ -295,20 +339,28 @@ def build_plan(
             pools = pool_pulses(seq, voxels)
         if pools is not None:
             angle, phase = (x.double().to(angle.device) for x in pools)
+    b1 = [1.0]
+    if voxels is not None and bool(voxels.m0.detach().abs().sum() > 0):
+        m0 = voxels.m0.detach().abs().double()
+        with torch.no_grad():
+            fields, shim_of = voxels.transmit_fields(seq.rf_shims, seq.rf_shim_index)
+        # Only the fields that pulses see count: a hand-built table can hold unused rows.
+        used = sorted(set(shim_of)) or [0]
+        if len(used) == 1:
+            magnitude = fields[used[0]].abs().double()
+            b1 = sorted(set(magnitude[b1_quantiles(magnitude, m0)].tolist()))
+        else:  # one pulse set per pool and voxel, with the field of every pulse at that voxel
+            voxel = shim_voxels(fields[used].to(torch.complex128), m0)
+            # Pick the voxels before the pulses: no `(repetitions, voxels)` intermediate.
+            field = fields[:, voxel][torch.as_tensor(shim_of, device=fields.device)].T.to(angle.device)
+            angle = (angle[:, None] * field.abs().double()).flatten(0, 1)
+            phase = (phase[:, None] + field.angle().double()).flatten(0, 1)
     phase = phase + math.pi * (angle < 0)
     kt_grid = None
     if pruning.merge_tolerance is not None:
         if voxels is None:
             raise ValueError('Pruning.merge_tolerance needs the voxels: their extent and off-resonance')
         kt_grid = list(merge_grid(seq, voxels, pruning.merge_tolerance))
-    b1 = [1.0]
-    if voxels is not None and bool(voxels.m0.detach().abs().sum() > 0):
-        m0 = voxels.m0.detach().abs().double()
-        magnitude, order = voxels.b1.detach().abs().double()[m0 > 0].sort()  # voxels without m0 do not count
-        weight = m0[m0 > 0][order].cumsum(0)
-        quantiles = torch.tensor(B1_QUANTILES, dtype=torch.float64, device=weight.device) * weight[-1]
-        index = torch.searchsorted(weight, quantiles).clamp(max=len(weight) - 1)
-        b1 = sorted(set(magnitude[index].tolist()))
     nyquist = [math.inf] * 3 if voxels is None else [float(x) for x in voxels.nyquist]
     # Values are read with `tolist`: inside `torch.func` transforms, tensors have no storage for `Tensor.numpy`.
     adc = np.asarray(seq.adc.tolist())

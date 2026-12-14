@@ -144,6 +144,7 @@ class PDGSignalModel(
         slice_samples: int = 1,
         exchange_rate: torch.Tensor | float | None = None,
         diffusion_tensor: torch.Tensor | None = None,
+        transmit: torch.Tensor | None = None,
     ) -> None:
         """Initialize the model.
 
@@ -184,6 +185,11 @@ class PDGSignalModel(
             Several resolve the profile of slice-selective pulses within a thick voxel: a 2D map is then a
             slab of thickness ``fov.z``, which should extend beyond the slice (two to three slice
             thicknesses) with about 10 positions per slice thickness.
+        transmit
+            Transmit field of each channel `(channels, z, y, x)`, real or complex, relative to ``relative_b1``
+            (its phase adds to the pulse phase), for the RF shims of the sequence: a pulse with shim weights ``w``
+            sees ``relative_b1 · Σ_c w_c · transmit[c]``, one without a shim ``relative_b1 · Σ_c transmit[c]``.
+            None: a single channel; RF shims of one channel then scale the pulses, others are ignored.
         """
         super().__init__()
         if rebuild not in ('layout', 'always', 'never'):
@@ -203,15 +209,15 @@ class PDGSignalModel(
         self.slice_samples = slice_samples
         self.exchange_rate = None if exchange_rate is None else torch.as_tensor(exchange_rate)
         self.diffusion_tensor = diffusion_tensor
+
+        self.transmit = transmit
         self.plan: ExecutionPlan | None = None
         """The execution plan, or None before the first call."""
         self._plan_key: tuple[Any, ...] | None = None
 
     def _apply(self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True) -> Self:
         super()._apply(fn, recurse=recurse)
-        if isinstance(self.csm, torch.Tensor) and 'csm' not in self._buffers and 'csm' not in self._parameters:
-            self.csm = fn(self.csm)
-        for name in ('exchange_rate', 'diffusion_tensor'):
+        for name in ('csm', 'transmit', 'exchange_rate', 'diffusion_tensor'):
             value = getattr(self, name)
             if isinstance(value, torch.Tensor) and name not in self._buffers and name not in self._parameters:
                 setattr(self, name, fn(value))
@@ -346,7 +352,9 @@ class PDGSignalModel(
         if not events.acquisitions:
             raise ValueError('The sequence has no ADC samples after its first RF pulse')
         with torch.no_grad():
-            voxels = make_voxels(maps, self.fov, None, self.voxel_shape, self.m0_threshold, self.slice_samples)
+            voxels = make_voxels(
+                maps, self.fov, None, self.voxel_shape, self.m0_threshold, self.slice_samples, self.transmit
+            )
         tissues = tissues_from_voxels(voxels) if tissues is None else tissues
         self.plan = build_plan(events, tissues, voxels, self.pruning, self.pulses)
         self._plan_key = self._plan_rebuild_key(events, maps, self.plan.device)
@@ -497,7 +505,9 @@ class PDGSignalModel(
         layout = ReadoutLayout(
             events.acquisitions, events.labels, encoding_fov, acquisition_filter_criterion, events.acq_info
         )
-        voxels = make_voxels(maps, self.fov, self.csm, self.voxel_shape, self.m0_threshold, self.slice_samples)
+        voxels = make_voxels(
+            maps, self.fov, self.csm, self.voxel_shape, self.m0_threshold, self.slice_samples, self.transmit
+        )
         return layout.reshape(execute(plan, events, voxels, pulses=self.pulses)), events, layout
 
 

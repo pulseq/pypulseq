@@ -28,7 +28,7 @@ def everything() -> Sequence:
     """Build a sequence with every kind of event and extension mr1 writes."""
     seq = Sequence(system=SYSTEM)
     rf, gz, gzr = ms.make_sinc_pulse(math.pi / 2, duration=2e-3, slice_thickness=5e-3, return_gz=True, system=SYSTEM)
-    seq.add_block(rf, gz, ms.make_trigger('physio1', duration=1e-3, system=SYSTEM))
+    seq.add_block(rf, gz, ms.make_trigger('physio1', duration=1e-3, system=SYSTEM), ms.make_rf_shim([1, 0.5j]))
     seq.add_block(gzr, ms.make_label('LIN', 3), ms.make_label('NAV', 1))
     spiral = 2e5 * torch.sin(torch.linspace(0, math.pi, 101))
     adc = ms.make_adc(100, duration=1e-3, delay=10e-6, freq_ppm=1.0, phase_ppm=0.5, system=SYSTEM,
@@ -56,6 +56,7 @@ def test_roundtrip_keeps_everything(tmp_path: Path) -> None:
     assert loaded[0].triggers[0].channel == 'physio1' and loaded[8].triggers[0].kind == 'output'
     assert loaded[5].soft_delay is not None and loaded[5].soft_delay.hint == 'TE'
     torch.testing.assert_close(loaded[6].rotation.as_matrix(), seq[6].rotation.as_matrix(), atol=1e-8, rtol=0)
+    torch.testing.assert_close(loaded[0].rf_shim.weights, seq[0].rf_shim.weights, atol=1e-8, rtol=0)
     for a, b in zip(seq, loaded, strict=True):
         assert [getattr(a, s) is None for s in ('rf', 'gx', 'gy', 'gz', 'adc')] == [
             getattr(b, s) is None for s in ('rf', 'gx', 'gy', 'gz', 'adc')
@@ -71,6 +72,7 @@ def test_roundtrip_keeps_everything(tmp_path: Path) -> None:
 def test_pypulseq_reads_our_files(tmp_path: Path) -> None:
     seq = everything()
     seq.blocks = [b for b in seq.blocks if b.rotation is None]  # pypulseq cannot read rotations
+    seq.blocks[0] = seq.blocks[0].replace(rf_shim=None)  # nor RF shims (pypulseq 1.5.0)
     seq.write(tmp_path / 'ours.seq')
     theirs = pp.Sequence()
     theirs.read(str(tmp_path / 'ours.seq'))

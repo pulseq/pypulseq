@@ -140,3 +140,9 @@ A rotation in a block (`Block(rotation=pp.make_rotation(...))`) is Pulseq 1.5.1'
 as quaternions like MATLAB's `mr.makeRotation`: the scanner rotates the block's gradients. The Siemens
 interpreter build of 2025-04-11 reads rotation matrices instead of quaternions and keeps a rotation active
 after its block; with it, use `pp.rotate`.
+
+## RF shims
+
+`pp.make_rf_shim(weights)` is MATLAB Pulseq's `mr.makeRfShim`, which pypulseq does not have: complex transmit
+weights for the RF pulse of the block, written as Pulseq 1.5.1's RF_SHIMS extension. pypulseq 1.5.0 cannot read
+files with RF shims (nor with rotations).

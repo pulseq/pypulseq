@@ -34,6 +34,7 @@ from mr1.seq.events import (
     Event,
     Gradient,
     Label,
+    RFShim,
     Scalar,
     SoftDelay,
     TrapezoidGradient,
@@ -72,6 +73,8 @@ class Block:
     rotation: Rotation | None = None
     """Rotation of the gradients, as in Pulseq's rotation extension: the gradient vector played is
     ``rotation.as_matrix() @ (gz, gy, gx)``."""
+    rf_shim: RFShim | None = None
+    """Transmit weights of the RF pulse of the block, as Pulseq's RF shim extension."""
     labels: tuple[Label, ...] = ()
     """Label operations, applied in order (all ``'SET'`` before ``'INC'``) at the start of the block."""
     triggers: tuple[Trigger, ...] = ()
@@ -102,8 +105,9 @@ class Block:
         Parameters
         ----------
         events
-            RF pulse, gradients, ADC, labels, triggers, a soft delay, a rotation (`mr2.data.Rotation`),
-            delays and blocks; at most one RF pulse, ADC, soft delay, rotation and gradient per channel.
+            RF pulse, gradients, ADC, labels, triggers, a soft delay, an RF shim, a rotation
+            (`mr2.data.Rotation`), delays and blocks; at most one RF pulse, ADC, soft delay, RF shim, rotation
+            and gradient per channel.
         min_duration
             Minimum block duration [s], like a delay among the events.
         """
@@ -127,7 +131,7 @@ class Block:
             if event is None:
                 continue
             if isinstance(event, Block):
-                for slot in ('rf', 'gx', 'gy', 'gz', 'adc', 'soft_delay'):
+                for slot in ('rf', 'gx', 'gy', 'gz', 'adc', 'soft_delay', 'rf_shim'):
                     if (value := getattr(event, slot)) is not None:
                         put(slot, value.snapshot())
                 if event.rotation is not None:
@@ -159,6 +163,8 @@ class Block:
                 put('adc', event.snapshot())
             elif isinstance(event, SoftDelay):
                 put('soft_delay', event.snapshot())
+            elif isinstance(event, RFShim):
+                put('rf_shim', event.snapshot())
             elif isinstance(event, TrapezoidGradient | ArbitraryGradient):
                 put(GRADIENT_SLOTS[event.channel], event.snapshot())
             else:
@@ -226,14 +232,15 @@ class Block:
             gz=convert(self.gz),
             adc=convert(self.adc),
             soft_delay=convert(self.soft_delay),
+            rf_shim=convert(self.rf_shim),
             rotation=convert(self.rotation),
             triggers=tuple(convert(t) for t in self.triggers),
             min_duration=convert(self.min_duration, True),
         )
 
     def events(self) -> list[Event]:
-        """Get the events that are present: RF, gradients, ADC, soft delay and triggers."""
-        slots = (self.rf, self.gx, self.gy, self.gz, self.adc, self.soft_delay, *self.triggers)
+        """Get the events that are present: RF, gradients, ADC, soft delay, RF shim and triggers."""
+        slots = (self.rf, self.gx, self.gy, self.gz, self.adc, self.soft_delay, self.rf_shim, *self.triggers)
         return [event for event in slots if event is not None]
 
     @property
