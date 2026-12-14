@@ -31,6 +31,7 @@ import torch
 from typing_extensions import Self
 
 from mr1._warn import warn
+from mr1.pdg._func import differentiated
 from mr1.seq.events import ADC, EPS, RF, PulseRole, pulse_role, rf_integrals
 from mr1.seq.layout import label_values
 from mr1.seq.timing import Timing, stack_scalars
@@ -200,10 +201,10 @@ def _rf_shapes(
             cells = tuple(max(1, round(step / dwell)) if step > 0 else 0 for step in steps)
             if not any(cells):  # all samples at one time: one cell of zero length
                 cells = (1, *cells[1:])
-            grid = ('times', id(rf.time)) if rf.time.requires_grad else tuple(rf.time.tolist())
+            grid = ('times', id(rf.time)) if differentiated(rf.time) else tuple(rf.time.tolist())
             key: tuple = ('explicit', cells, grid)
         else:
-            dwell_key = ('dwell', id(rf.dwell)) if rf.dwell.requires_grad else float(rf.dwell.detach())
+            dwell_key = ('dwell', id(rf.dwell)) if differentiated(rf.dwell) else float(rf.dwell.detach())
             key = ('dwell', dwell_key, len(rf.signal))
         groups.setdefault(key, []).append(rf)
     shapes = {}
@@ -368,7 +369,8 @@ def lower(seq: Sequence, max_segment: float | None = None) -> EventSequence:
     adc_time, adc_phase, counts = adc_samples(timing, larmor)
 
     # Acquisitions that start at or before the first pulse center are dropped.
-    first_sample = adc_time.detach()[torch.as_tensor(np.cumsum(counts) - counts, device=device)].cpu().numpy()
+    # Values are read with `tolist`: inside `torch.func` transforms, tensors have no storage for `Tensor.numpy`.
+    first_sample = np.asarray(adc_time.detach()[torch.as_tensor(np.cumsum(counts) - counts, device=device)].tolist())
     kept = first_sample > float(center.detach().min()) + EPS  # samples are in time order (dwell > 0)
     if not kept.all():
         warn(f'{int((~kept).sum())} ADC block(s) at or before the first RF pulse are dropped')
@@ -385,7 +387,7 @@ def lower(seq: Sequence, max_segment: float | None = None) -> EventSequence:
     end = torch.where(latest.detach() > end.detach(), latest, end)
     kind = np.concatenate((np.zeros(len(adc_time)), np.ones(len(center)), [2]))
     points = torch.cat((inner, end))
-    order = np.lexsort((kind, np.append(inner.detach().cpu().numpy(), np.inf)))
+    order = np.lexsort((kind, [*inner.detach().tolist(), np.inf]))
     order = order[np.argmax(kind[order] == 1) :]  # start at the first pulse
     kind = kind[order]
     times = points[torch.as_tensor(order, device=device)]

@@ -7,10 +7,11 @@ import numpy as np
 import pypulseq as pp
 import pytest
 import torch
-from mr2.data import Rotation, SpatialDimension
+from mr2.data import AcqIdx, AcqInfo, KData, KHeader, KTrajectory, Rotation, SpatialDimension
 
 import mr1
 from mr1.seq import ADC, Block, Label, Opts, Sequence, make_adc, make_trapezoid
+from mr1.seq.layout import ReadoutLayout
 from mr1.seq.trajectory import traj_to_grad
 from tests.helper import N, excitation, maps
 from tests.sequences import flash, tse
@@ -73,3 +74,43 @@ def test_traj_to_grad() -> None:
     seq.definitions['FOV'] = [0.2, 0.2, 0.005]
     gradient, _ = traj_to_grad(seq.trajectory(), dwell, SpatialDimension(0.005, 0.2, 0.2))
     torch.testing.assert_close(gradient.x, torch.full_like(gradient.x, 1 / (0.2 * dwell)), rtol=1e-6, atol=1e-3)
+
+
+@pytest.mark.parametrize(
+    'labels',
+    [
+        {},
+        {'k1': torch.arange(12).flip(0)},
+        {'k1': torch.arange(12) // 2, 'slice': torch.arange(12) % 2},
+        {'k1': torch.arange(12) % 4, 'k2': torch.arange(12) // 4},
+        {'k1': torch.tensor([2, 0, 1] * 4), 'k2': torch.arange(12) % 2, 'repetition': torch.arange(12) // 6},
+        {'k1': torch.tensor([*range(8), *range(4)]), 'k2': torch.tensor([0] * 8 + [1] * 4)},  # no common k1
+    ],
+    ids=['unlabeled', 'reversed k1', 'slices', 'k2', 'unordered', 'ragged'],
+)
+def test_layout_sorts_lines_like_mr2(labels: dict[str, torch.Tensor]) -> None:
+    lines, samples = 12, 5
+    fov = SpatialDimension(0.005, 0.2, 0.2)
+    layout = ReadoutLayout((samples,) * lines, labels, fov)
+    idx = {name: value.reshape(-1, 1, 1, 1, 1) for name, value in ({'k1': torch.arange(lines)} | labels).items()}
+    matrix = SpatialDimension(1, lines, samples)
+    header = KHeader(recon_matrix=matrix, encoding_matrix=matrix, recon_fov=fov, encoding_fov=fov)
+    header.acq_info = AcqInfo(idx=AcqIdx(**idx))
+    line_number = torch.arange(lines).reshape(-1, 1, 1, 1, 1)
+    zero = torch.zeros(1, 1, 1, 1, 1)
+    expected = KData(header, line_number, KTrajectory(zero, zero, zero)).reshape_by_idx()
+    assert layout.order is not None
+    np.testing.assert_array_equal(layout.order, expected.data[:, 0, :, :, 0])
+    for name in ('k1', 'k2', 'slice', 'repetition'):
+        torch.testing.assert_close(
+            getattr(layout.header.acq_info.idx, name), getattr(expected.header.acq_info.idx, name)
+        )
+
+
+def test_layout_with_different_numbers_of_lines_per_slice() -> None:
+    labels = {'k1': torch.tensor([*range(8), *range(4)]), 'slice': torch.tensor([0] * 8 + [1] * 4)}
+    with pytest.warns(UserWarning, match='different numbers of lines'):
+        layout = ReadoutLayout((5,) * 12, labels, SpatialDimension(0.005, 0.2, 0.2))
+    assert layout.order is not None
+    np.testing.assert_array_equal(layout.order[:, 0, 0], np.arange(12))  # sorted by slice, then k1
+    assert layout.header.acq_info.idx.slice.shape == (12, 1, 1, 1, 1)

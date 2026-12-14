@@ -244,7 +244,7 @@ class PDGSignalModel(
 
     def _plan_rebuild_key(self, events: EventSequence, maps: Maps, device: torch.device) -> tuple[Any, ...]:
         """Get what the plan depends on besides the parameters: the event layout, the voxel grid and the settings."""
-        adc = events.adc.cpu().numpy().tobytes()
+        adc = bytes(events.adc.tolist())
         grid = tuple(maps_shape(maps)[-3:])
         settings = (self.pruning, self.pulses, self.voxel_shape, self.fov.zyx, self.slice_samples)
         return (events.event_counts, device, adc, grid, *settings)
@@ -374,8 +374,8 @@ class PDGSignalModel(
         """
         maps = _pack_maps(m0, t1, t2, t2dash, adc, b0, relative_b1, initial, chemical_shift, exchange)
         data, events, layout = self._simulate(maps, acquisition_filter_criterion)
-        # nominal: metadata for reconstruction, without gradients to the sequence
-        k = events.kspace().detach()[events.adc.to(events.device), :3]
+        # nominal; differentiable with respect to the sequence, with a fixed order of the lines
+        k = events.kspace()[events.adc.to(events.device), :3]
         trajectory = layout.as_trajectory(k).to(device=data.device, dtype=data.real.dtype)
         header = copy.deepcopy(layout.header).to(data.device)
         header.encoding_matrix = header.recon_matrix = encoding_matrix(trajectory)

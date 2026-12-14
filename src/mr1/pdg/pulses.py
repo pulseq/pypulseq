@@ -12,8 +12,8 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
-from torch.utils.checkpoint import checkpoint
 
+from mr1.pdg._func import Checkpoint, differentiated
 from mr1.pdg.data import Voxels
 from mr1.pdg.lowering import EventSequence, PulseShapes
 
@@ -69,8 +69,8 @@ def distinct_shapes(shapes: PulseShapes, voxels: Voxels) -> tuple[list[int], tor
     A constant phase φ maps the rotation ``(a, b)`` of a pulse to ``(a, e^{iφ} b)``, so each distinct
     shape needs to be evaluated only once. Two pulses match if every RF cell agrees within
     `MATCH_TOLERANCE` in its RF rotation and in the largest precession angle that its gradient moment
-    and duration cause in any voxel. If the shapes, the voxel positions or the off-resonance require gradients, all
-    pulses are distinct, so that every pulse gets its own gradient.
+    and duration cause in any voxel. If autograd differentiates with respect to the shapes, the voxel positions
+    or the off-resonance, all pulses are distinct, so that every pulse gets its own derivative.
 
     Parameters
     ----------
@@ -89,8 +89,7 @@ def distinct_shapes(shapes: PulseShapes, voxels: Voxels) -> tuple[list[int], tor
     starts = np.cumsum(counts) - counts
     pulse = torch.arange(len(counts), device=device)
     off_resonance = voxels.off_resonance
-    grads = rotation.requires_grad or steps.requires_grad or voxels.pos.requires_grad or off_resonance.requires_grad
-    if grads or not len(voxels):
+    if differentiated(rotation, steps, voxels.pos, off_resonance) or not len(voxels):
         return list(range(len(counts))), pulse, torch.zeros(len(counts), dtype=torch.float64, device=device)
     phase = rotation[torch.as_tensor(starts + counts // 2, device=device)].angle().double()
     reach = torch.cat((voxels.pos.detach().abs().amax(0), off_resonance.detach().abs().max()[None])).double()
@@ -157,7 +156,7 @@ def pulse_rotations(
         for lo in range(0, len(voxels), chunk):
             inputs = (cell_rotation, cell_steps, *(x[lo : lo + chunk] for x in (voxels.b1, voxels.pos, off_resonance)))
             # Checkpointing recomputes the products in the backward pass instead of storing them.
-            parts.append(checkpoint(compose, *inputs, use_reentrant=False) if recompute else compose(*inputs))
+            parts.append(Checkpoint.apply(compose, *inputs) if recompute else compose(*inputs))
         empty = voxels.b1.new_zeros(0)
         a_shapes.append(torch.cat([part[0] for part in parts]) if parts else empty)
         b_shapes.append(torch.cat([part[1] for part in parts]) if parts else empty)

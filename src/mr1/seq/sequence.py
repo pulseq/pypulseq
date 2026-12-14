@@ -684,6 +684,6 @@ def _copy_definitions(definitions: Mapping[str, Any]) -> Definitions:
 def _same_definition(a: Any, b: Any) -> bool:
     """Compare two definition values, also arrays and tensors."""
     if isinstance(a, torch.Tensor | np.ndarray) or isinstance(b, torch.Tensor | np.ndarray):
-        a, b = (x.detach().cpu().numpy() if isinstance(x, torch.Tensor) else np.asarray(x) for x in (a, b))
+        a, b = (np.asarray(x.tolist() if isinstance(x, torch.Tensor) else x) for x in (a, b))
         return np.array_equal(a, b)
     return bool(a == b)

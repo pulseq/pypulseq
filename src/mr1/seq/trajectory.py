@@ -31,7 +31,7 @@ def trajectory(
         Which acquisitions to include, as in `mr2.data.KData.from_file`; None for all.
     """
     layout = readout_layout(seq, acquisition_filter_criterion)
-    return layout.as_trajectory(seq.calculate_kspace().k_adc.detach().T.flip(-1))  # (samples, (z, y, x)) [1/m]
+    return layout.as_trajectory(seq.calculate_kspace().k_adc.T.flip(-1))  # (samples, (z, y, x)) [1/m]
 
 
 def readout_layout(

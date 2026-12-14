@@ -53,6 +53,7 @@ filterwarnings = [
     "ignore:TensorFloat32 tensor cores for float32 matrix multiplication available but not enabled:UserWarning",
     "ignore:.*dead time:UserWarning",  # constructors raise delays to the dead time, as pypulseq
     "ignore:calculate_kspace.*deprecated",  # pypulseq as a reference
+    "ignore:`torch.jit.script` is deprecated:FutureWarning",  # torch loads its forward-mode decompositions
 ]
 markers = ["cuda : Tests only to be run when cuda device is available"]
 

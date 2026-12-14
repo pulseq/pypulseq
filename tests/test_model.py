@@ -231,6 +231,23 @@ def test_readout_matches_reference(device: str, coils: int, moving: bool, monkey
         torch.testing.assert_close(got, want, rtol=1e-3, atol=1e-3 * float(want.abs().max()))
 
 
+def test_readout_without_coils() -> None:
+    plan = build_plan(lower(bssfp(N)), [Tissue(1.0, 0.1)])
+    pairs, voxel_count = len(plan.pair_row), 3
+    signal = readout.Readout.apply(
+        plan,
+        *torch.zeros(2, plan.measured_count, voxel_count),
+        torch.zeros(pairs, 5),
+        torch.zeros(pairs, 3),
+        torch.zeros(pairs),
+        torch.zeros(5, voxel_count),
+        torch.zeros(3, voxel_count),
+        *torch.zeros(2, voxel_count, 0),
+        None,
+    )
+    assert [x.shape for x in signal] == [(len(plan.adc_event), 0)] * 2
+
+
 @pytest.mark.cuda
 def test_cuda_graphs_match_cpu() -> None:
     """Two forward calls before their backward: each call must keep its own state."""
@@ -553,7 +570,7 @@ def test_double_backward_is_rejected(device: str) -> None:
     loss = model(**maps(device, m0=m0, t1=t1))[0].abs().square().sum()
     grad_m0, grad_t1 = torch.autograd.grad(loss, (m0, t1), create_graph=True)
     for grad in (grad_m0, grad_t1):
-        with pytest.raises(RuntimeError, match='once_differentiable'):
+        with pytest.raises(NotImplementedError, match='custom autograd'):
             grad.sum().backward()
 
 

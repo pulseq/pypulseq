@@ -1,165 +1,106 @@
 # mr1
 
-A differentiable implementation of [Pulseq](https://pulseq.github.io/) on PyTorch tensors, with a fast
-MR simulation by phase distribution graphs (PDG). mr1 builds on [mr2](https://github.com/fzimmermann89/mr2), the
-PyTorch MR reconstruction framework: the simulation returns mr2 `KData` if asked, takes mr2 `CsmData`,
-and builds phantoms from mr2's Brainweb data.
-
-- **`mr1.seq`**: a new Pulseq implementation with the function names of
-  [pypulseq](https://github.com/imr-framework/pypulseq) (`import mr1.seq as pp`). A sequence is a list of
-  blocks whose times, amplitudes and phases are tensors, so a sequence can be optimized with any PyTorch
-  optimizer. It reads and writes `.seq` files, converts pypulseq sequences, and checks the timing,
-  gradient limits and Siemens interpreter rules.
-- **`mr1.library`**: 14 ready-made sequences (radial, spiral, EPI, T1/T2/T2*/T1rho mapping, cardiac MR
-  fingerprinting), ported from [mrseq](https://github.com/PTB-MR/mrseq) and built from reusable parts.
-- **`mr1.PDGSignalModel`**: simulates a sequence on tissue maps (M0, T1, T2, T2', diffusion, B0, B1,
-  coil sensitivities) with phase distribution graphs ([Endres et al. 2024](https://doi.org/10.1002/mrm.30055)),
-  as introduced by [MRzero](https://github.com/MRsources/MRzero-Core). It returns k-space data, or
-  mr2 `KData` (`model.kdata(...)`) for any mr2 reconstruction. Gradients flow to the sequence and to the
-  maps. The simulation runs on CPU and CUDA with `torch.compile`; the prepass that builds the phase graph
-  is written in Rust.
+Build [Pulseq](https://pulseq.github.io/) sequences in PyTorch, simulate the MR signal and
+differentiate it with respect to the sequence or the tissue. The simulation runs on CPU and CUDA
+and returns k-space tensors or [mr2](https://github.com/fzimmermann89/mr2) data for reconstruction.
 
 ## Installation
 
+Install from the repository root with a Rust toolchain available to build the phase graph extension.
+
 ```bash
-uv pip install -e .              # builds the Rust extension with maturin; needs a Rust toolchain
-uv pip install -e '.[pypulseq]'  # with Sequence.from_pypulseq
-uv pip install -e '.[dev]'       # with tests, notebooks and linters
+uv pip install -e .
 ```
 
-## Example
+Use `uv pip install -e '.[pypulseq]'` to import pypulseq objects or
+`uv pip install -e '.[dev]'` for tests, notebooks and linters.
 
-An inversion-recovery FLASH, composed from the parts of `mr1.library` like lists of blocks. The TE is measured
-on the blocks instead of being computed by hand, and the inversion time is a tensor whose gradient flows through
-the block timing and the simulation (about 30 s on a CPU):
+## Differentiate a radial FLASH acquisition
+
+How does the signal energy change with repetition time? Pass a tensor for TR and differentiate
+through sequence construction and simulation.
 
 ```python
-import math
-
 import torch
 
 import mr1
-import mr1.seq as pp
-from mr1.library.parts.preparations import inversion_prep
-from mr1.library.parts.pulses import slice_selective_pulse
-from mr1.library.parts.readouts import line_readout
-from mr1.library.parts.timing import echo_time, fill_delay, wait
+from mr1.library import radial_flash
 
-system = pp.Opts(max_grad=30, grad_unit='mT/m', max_slew=120, slew_unit='T/m/s')
-fov, n, thickness, tr = 0.2, 32, 5e-3, 3.0
-ti = torch.tensor(0.4, requires_grad=True)  # inversion time [s], a tensor with a gradient
+tr = torch.tensor(0.012, requires_grad=True)  # seconds
+seq = radial_flash(tr=tr, n_spokes=4, n_readout=16, n_dummy_excitations=0)
+model = mr1.PDGSignalModel(seq)
 
-inversion, since_inversion = inversion_prep(system)  # a part: adiabatic inversion + spoiler, a Sequence
-rf, gz, gz_rewind = slice_selective_pulse(system, math.radians(10), thickness)  # events
-excitation = pp.Sequence([pp.Block(rf=rf, gz=gz), pp.Block(gz=gz_rewind)])
-readout = line_readout(system, fov=fov, n_readout=n, flat_time=3.2e-3)  # readout gradient, ADC, pre-phaser
-spoiler = pp.make_trapezoid('z', area=4 / thickness, system=system)
-
-
-def line(index: int) -> pp.Sequence:
-    """Phase encoding, readout and spoiler of one k-space line."""
-    gy = pp.make_trapezoid('y', area=(index - n // 2) / fov, duration=1e-3, system=system)
-    return readout.line(gy, spoiler, (pp.make_label('LIN', index),))
-
-
-print(f'TE {echo_time(excitation + line(0)) * 1e3:.2f} ms')  # measured on the blocks, no bookkeeping
-center = excitation.rf_times().excitation[0]
-ti_delay = pp.round_to_raster(ti - since_inversion - center, system.block_duration_raster)  # straight-through
-seq = pp.Sequence(system=system)
-for index in range(n):
-    repetition = inversion + wait(ti_delay) + excitation + line(index)  # Sequences compose like lists
-    seq += repetition + wait(fill_delay(tr, repetition.duration, system, 'TR'))
-seq.definitions['FOV'] = [fov, fov, thickness]
-print(seq.check())  # timing, gradient limits and Siemens interpreter rules; [] if all pass
-seq.write('ir_flash.seq')  # the repetitions share their events; the file stores each once
-
-model = mr1.PDGSignalModel(seq)  # shaped pulses: the adiabatic inversion and the slice profile
-(kspace,) = model(torch.ones(1, 1, n, n), torch.tensor(1.0), torch.tensor(0.1))  # m0, T1, T2 [s]
-kspace.abs().square().sum().backward()
-print(ti.grad)  # d signal energy / d TI, through the simulation and the block timing
+m0 = torch.ones(1, 1, 16, 16)
+t1, t2 = torch.tensor(1.0), torch.tensor(0.1)  # seconds
+(kspace,) = model(m0, t1, t2)
+energy = kspace.abs().square().sum()
+energy.backward()
+print(tr.grad)
 ```
 
-Compared with pypulseq: there is no event library or block-duration table to keep in sync. Parts are
-`Sequence`s returned by functions and added with `+`, durations (`seq.duration`, `block.duration`) are live
-tensors, and the timing is measured with `seq.rf_times()`, `seq.adc_times()` and `echo_time(...)`. A
-ready-made sequence is one call, e.g. `radial_flash(n_spokes=64, te=4e-3)` from `mr1.library`, and
-`pp.Sequence.read('file.seq')` or `pp.Sequence.from_pypulseq(seq)` bring in existing sequences.
+The sequence includes a noise scan before the first RF pulse. The simulator reports that it
+skips this readout because there is no excited signal yet.
 
-[examples/quickstart.py](examples/quickstart.py) simulates and reconstructs a two-tissue phantom with mr2, and
-[examples/optimize_flip_angles.py](examples/optimize_flip_angles.py) optimizes the refocusing angles of an
-echo train through the simulation.
+For a complete simulation and reconstruction, see [quickstart.py](examples/quickstart.py).
+[optimize_flip_angles.py](examples/optimize_flip_angles.py) uses gradients to optimize an echo train.
 
-## Differentiable sequences
+## Build or import a sequence
 
-Every numeric event field is a tensor, and the event makers keep tensor arguments (times, areas, flip angles) as
-tensors. Rounding to a raster time (`pp.round_to_raster`) passes gradients straight through. A block lasts
-until its last event ends, at least `min_duration`, so timing changes propagate to `seq.duration`.
+The [sequence library](docs/library.md) includes radial, spiral, EPI and mapping sequences
+adapted from [mrseq](https://github.com/PTB-MR/mrseq). Its reusable parts are sequences too.
+Combine them with `+` or build individual blocks with `import mr1.seq as pp`.
 
-To optimize timing without raster steps, build the sequence on `pp.Opts.continuous()` (no raster times) and
-put the result on a scanner's rasters with `seq.snap(system)` before writing it. Pulses and arbitrary gradients then
-need an explicit `dwell`, their sample spacing:
+- Read a Pulseq file with `pp.Sequence.read('scan.seq')` or convert a pypulseq object with
+  `pp.Sequence.from_pypulseq(seq)`. See the [migration guide](docs/migrating_from_pypulseq.md).
+- Edit event tensors directly. A block lasts until its last event ends, subject to
+  `min_duration`. The duration and the times returned by `seq.rf_times()` and `seq.adc_times()`
+  follow those edits.
+- Check timing, gradient limits and Siemens interpreter rules with `seq.check()` before
+  writing the sequence with `seq.write('scan.seq')`.
 
-```python
-te = torch.tensor(4e-3, requires_grad=True)
-seq = my_sequence(te, system=pp.Opts.continuous())
-# ... optimize te through mr1.PDGSignalModel ...
-seq.snap(pp.Opts()).write('optimized.seq')
-```
+Library sequences round times to the scanner raster and pass gradients straight through rounding.
+For continuous timing, build your own sequence with `pp.Opts.continuous()`, give sampled pulses
+and gradients an explicit `dwell`, then use `seq.snap(system)` to put it on the scanner rasters.
 
-The library sequences take their times, such as `te` and `tr`, as tensors, e.g.
-`radial_flash(tr=torch.tensor(8e-3, requires_grad=True))`. They need a system with rasters, and round straight-through.
+## Simulate tissue maps
 
-## Slice profiles
+`PDGSignalModel` uses phase distribution graphs
+([Endres et al., 2024](https://doi.org/10.1002/mrm.30055)), introduced by
+[MRzero](https://github.com/MRsources/MRzero-Core). The Rust prepass builds the graph and
+PyTorch evaluates it. Alongside M0, T1 and T2, the model accepts T2′, diffusion, B0, B1
+and coil sensitivity maps.
 
-A voxel is simulated at its center, so a 2D map sees every slice-selective pulse as at the slice center. With
-`slice_samples`, every voxel is simulated at several positions along z, spread over its thickness `fov.z / z`,
-which resolves the slice profile of every pulse. The slab should extend beyond the slice:
+By default the model samples each voxel at its center. To resolve the slice profile, set
+`slice_samples` to sample along z and choose a field of view that extends beyond the slice.
 
-```python
-model = mr1.PDGSignalModel(seq, fov=SpatialDimension(3 * thickness, fov, fov), slice_samples=32)
-```
+Use `mr1.SimPhantom.from_pools` for multiple chemical species. Each pool starts at `initial`
+and relaxes toward `m0`. Exchange transfers longitudinal magnetization between pools.
+The model evaluates shaped pulses at each pool's off-resonance. Set `max_pulse_segment`
+to include relaxation and exchange within long pulses.
 
-`model.kdata(...)` and `mr1.simulate` return mr2 `KData` whose header holds the start of every readout
-(`header.acq_info.acquisition_time_stamp`, from the start of the sequence [s]) and its dwell time
-(`header.acq_info.sample_time_us`).
+For reconstruction, `model.kdata(...)` and `mr1.simulate(seq, phantom)` return mr2 `KData`
+with the trajectory, readout start times and dwell times.
 
-## Pools: chemical shift, exchange and hyperpolarization
+## Differentiation
 
-The tissue components of a voxel can be pools, e.g. the metabolites of a hyperpolarized 13C experiment. Each pool
-has its `chemical_shift`, starts at its `initial` magnetization and relaxes towards its `m0`; `exchange` moves
-longitudinal magnetization between the pools of a voxel:
+Use `backward()` for a scalar objective. For many samples and a few parameters, use
+`torch.func.jvp` or `jacfwd`. For second derivatives, differentiate a forward derivative,
+for example with `jacrev(jacfwd(f))`. The adjoint itself cannot be differentiated again,
+so double backward and `torch.func.hessian` are unsupported.
 
-```python
-phantom = mr1.SimPhantom.from_pools(
-    {
-        'pyruvate': mr1.Pool(initial=body, t1=30.0, t2=0.6),  # hyperpolarized: m0 is negligible
-        'lactate': mr1.Pool(t1=25.0, t2=0.6, chemical_shift=392.0),
-    },
-    fov=fov,
-    exchange={('pyruvate', 'lactate'): conversion},  # rate [1/s], a scalar or a map
-)
-kdata = mr1.simulate(sequence, phantom)
-```
+The trajectory in `model.kdata(...)` stays attached to the sequence. For mr2
+`DirectReconstruction`, compute density compensation from a detached trajectory with
+`DcfData.from_traj_voronoi(kdata.traj.detach())`.
 
-Every pulse rotates every pool by the rotation of its RF and gradient shape at the off-resonance of the pool, so
-spectrally selective pulses act as they are played. Transverse magnetization does not transfer between pools: a
-pool loses it at the rate to pools of another chemical shift (slow exchange). Relaxation and exchange during the
-pulses are neglected unless the pulses are split (`max_pulse_segment`).
+## Phase conventions
 
-## Conventions
+Pulseq multiplies the RF shape by `exp(i (phase + 2π f t))`. The receiver demodulates with
+`exp(−i (phase + 2π f t))`. Time starts at the beginning of the RF shape or ADC respectively.
+The phase of `relative_b1` adds to the RF phase.
 
-RF and ADC events mean what Pulseq defines: a pulse is `signal · exp(i (phase offset + 2π f t))` with `t` from the
-start of its shape (a phase ramp of the shape is a frequency offset), and the receiver demodulates with
-`exp(−i (phase offset + 2π f t))` with `t` from the start of the ADC. Pulseq's spins, like raw scanner data, precess
-as `exp(+2πi (f t + k·r))`. The simulation returns the conjugate, `exp(−2πi (f t + k·r))`: k-space as
-`mr2.data.KData` holds it (mr2 conjugates scanner data when reading them). A constant receiver phase of π/2 makes a
-pulse about x give a real, positive signal. The phase of `relative_b1` adds to the pulse phase.
-
-## Documentation
-
-- [docs/migrating_from_pypulseq.md](docs/migrating_from_pypulseq.md): how `mr1.seq` differs from pypulseq,
-  and a checklist for porting scripts.
-- [docs/library.md](docs/library.md): the sequence library, its building blocks and the differences from mrseq.
+Scanner spins precess as `exp(+2πi (f t + k·r))`. The simulation returns the conjugate,
+`exp(−2πi (f t + k·r))`, matching mr2's convention when reading scanner data.
+With a receiver phase of π/2, a pulse about x gives a positive real signal.
 
 ## License
 

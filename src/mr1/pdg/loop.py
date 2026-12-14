@@ -19,7 +19,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import torch
-from torch.autograd.function import once_differentiable
+
+from mr1.pdg._func import PerSample, jvp, per_sample
 
 if TYPE_CHECKING:
     from mr1.pdg.graph import ExecutionPlan
@@ -203,12 +204,11 @@ def forward(
         states `(measured states, voxels)`, real and imaginary each.
     """
     starts, longitudinal, measured = plan.layer_starts, plan.longitudinal_counts, plan.measured_counts
-    values_re = torch.zeros((plan.state_count, len(init_re)), dtype=init_re.dtype, device=init_re.device)
-    values_im = torch.zeros_like(values_re)
-    measured_re = torch.zeros((plan.measured_count, len(init_re)), dtype=init_re.dtype, device=init_re.device)
-    measured_im = torch.zeros_like(measured_re)
     x_re, x_im = init_re[None], init_im[None]
-    values_re[0], values_im[0] = init_re, init_im
+    # Collected without writing in place, for forward-mode autograd and `torch.vmap`.
+    values_re, values_im = [x_re], [x_im]
+    seen_re = [x_re.new_zeros((measured[0], len(init_re)))]
+    seen_im = [x_im.new_zeros((measured[0], len(init_re)))]
     for r in range(len(plan.event_counts)):
         rows = slice(starts[r + 1], starts[r + 2])
         edges = slice(plan.edge_starts[r + 1], plan.edge_starts[r + 2])
@@ -228,12 +228,12 @@ def forward(
             plan.edge_relation[edges],
             rows.stop - rows.start,
         )
-        values_re[rows], values_im[rows] = x_re, x_im
-        if measured[r + 1]:
-            read = slice(longitudinal[r + 1], longitudinal[r + 1] + measured[r + 1])
-            seen = slice(plan.measured_starts[r + 1], plan.measured_starts[r + 1] + measured[r + 1])
-            measured_re[seen], measured_im[seen] = x_re[read], x_im[read]
-    return values_re, values_im, measured_re, measured_im
+        values_re.append(x_re)
+        values_im.append(x_im)
+        read = slice(longitudinal[r + 1], longitudinal[r + 1] + measured[r + 1])
+        seen_re.append(x_re[read])
+        seen_im.append(x_im[read])
+    return torch.cat(values_re), torch.cat(values_im), torch.cat(seen_re), torch.cat(seen_im)
 
 
 def backward(
@@ -430,15 +430,32 @@ class CudaLoop:
         return tuple(gradient.clone() for gradient in self.gradients)
 
 
+def cuda_loop(
+    plan: ExecutionPlan, voxel_count: int, dtype: torch.dtype, exchange: torch.Tensor | None
+) -> CudaLoop | None:
+    """Get the CUDA graphs of the plan for this number of voxels and dtype, or None if the loop runs without.
+
+    Without voxels there is nothing to capture; the exchange runs without CUDA graphs.
+    """
+    if plan.device.type != 'cuda' or not voxel_count or exchange is not None:
+        return None
+    if plan.cuda_loop is None or (plan.cuda_loop.voxel_count, plan.cuda_loop.dtype) != (voxel_count, dtype):
+        plan.cuda_loop = CudaLoop(plan, voxel_count, dtype)
+    return plan.cuda_loop
+
+
 class Loop(torch.autograd.Function):
     """The loop over repetitions with its hand-written adjoint.
 
     Only the values of the states right after their pulses are kept for the backward pass.
+
+    Works with `torch.func`. The backward pass runs once per sample for batched gradients
+    (`torch.func.jacrev`) and cannot be differentiated again. Forward mode (`torch.func.jvp`)
+    differentiates `forward`, to any order.
     """
 
     @staticmethod
     def forward(
-        ctx: Any,
         plan: ExecutionPlan,
         initial_re: torch.Tensor,
         initial_im: torch.Tensor,
@@ -449,13 +466,11 @@ class Loop(torch.autograd.Function):
         regrowth: torch.Tensor,
         exchange: torch.Tensor | None = None,
         exchange_index: tuple[int, ...] | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Get the values of the measured states right after their pulse, `(measured states, voxels)`.
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Get the values of the measured states and of all states right after their pulse.
 
         Parameters
         ----------
-        ctx
-            Autograd context.
         plan
             The execution plan.
         initial_re, initial_im
@@ -464,38 +479,65 @@ class Loop(torch.autograd.Function):
             RF coefficients of the six relations for every pulse, `(repetitions, 6, voxels)`.
         exponents, rates, regrowth, exchange, exchange_index
             As in `forward`.
+
+        Returns
+        -------
+            The values of the measured states `(measured states, voxels)` and, for the backward pass,
+            those of all states `(states, voxels)`, real and imaginary each.
         """
         if (exchange is None) != (exchange_index is None):
             raise ValueError('exchange and exchange_index must be given together')
         if exchange_index is not None and len(exchange_index) != len(plan.event_counts):
             raise ValueError('exchange_index needs one entry per repetition')
         # The kernels must not see tensors that require gradients.
-        inputs = tuple(x.detach() for x in (coefficient_re, coefficient_im, exponents, rates, regrowth))
-        propagators = None if exchange is None else exchange.detach()
-        initial = (initial_re.detach(), initial_im.detach())
-        cuda_loop = None
-        # Without voxels there is nothing to capture; the exchange runs without CUDA graphs.
-        if plan.device.type == 'cuda' and len(initial_re) and exchange is None:
-            if plan.cuda_loop is None or (plan.cuda_loop.voxel_count, plan.cuda_loop.dtype) != (
-                len(initial_re),
-                rates.dtype,
-            ):
-                plan.cuda_loop = CudaLoop(plan, len(initial_re), rates.dtype)
-            cuda_loop = plan.cuda_loop
-        if cuda_loop is None:
-            result = forward(plan, *initial, *inputs, propagators, exchange_index)
+        tensors = (initial_re, initial_im, coefficient_re, coefficient_im, exponents, rates, regrowth)
+        arguments = tuple(x.detach() for x in tensors)
+        graphs = cuda_loop(plan, len(initial_re), rates.dtype, exchange)
+        if graphs is None:
+            propagators = None if exchange is None else exchange.detach()
+            values_re, values_im, measured_re, measured_im = forward(plan, *arguments, propagators, exchange_index)
         else:
-            result = cuda_loop.forward(plan, *initial, *inputs)
-        values_re, values_im, measured_re, measured_im = result
-        ctx.saved = (plan, cuda_loop, values_re, values_im, inputs, propagators, exchange_index)
-        return measured_re, measured_im
+            values_re, values_im, measured_re, measured_im = graphs.forward(plan, *arguments)
+        return measured_re, measured_im, values_re, values_im
 
     @staticmethod
-    @once_differentiable
-    def backward(ctx: Any, seed_re: torch.Tensor, seed_im: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
+    def setup_context(ctx: Any, inputs: tuple[Any, ...], output: tuple[torch.Tensor, ...]) -> None:
+        """Keep what the backward and the forward-mode pass need."""
+        ctx.plan, *tensors, ctx.exchange_index = inputs
+        _, _, values_re, values_im = output
+        ctx.mark_non_differentiable(values_re, values_im)
+        ctx.save_for_forward(*tensors)
+        if any(ctx.needs_input_grad):
+            ctx.save_for_backward(*tensors, values_re, values_im)
+
+    @staticmethod
+    def backward(ctx: Any, *seeds: Any) -> tuple[torch.Tensor | None, ...]:
         """Get the gradients of the arguments of `forward` from those of the measured values."""
-        plan, cuda_loop, values_re, values_im, inputs, propagators, exchange_index = ctx.saved
-        if cuda_loop is not None:
-            return (None, *cuda_loop.backward(plan, values_re, values_im, seed_re, seed_im, *inputs), None, None)
-        gradients = backward(plan, values_re, values_im, seed_re, seed_im, *inputs, propagators, exchange_index)
-        return (None, *gradients[:7], gradients[7] if propagators is not None else None, None)
+        plan, exchange_index = ctx.plan, ctx.exchange_index
+        *tensors, exchange, values_re, values_im = ctx.saved_tensors
+
+        def gradients(*arguments: Any) -> tuple[torch.Tensor, ...]:
+            # The kernels must not see tensors that require gradients; the initial value is not needed.
+            detached: list[Any] = [None if x is None else x.detach() for x in arguments]
+            seed_re, seed_im, values_re, values_im, _, _, *inputs, propagators = detached
+            graphs = cuda_loop(plan, values_re.shape[1], values_re.dtype, propagators)
+            if graphs is None:
+                return backward(plan, values_re, values_im, seed_re, seed_im, *inputs, propagators, exchange_index)
+            return graphs.backward(plan, values_re, values_im, seed_re, seed_im, *inputs)
+
+        result = PerSample.apply(gradients, *seeds[:2], values_re, values_im, *tensors, exchange)
+        return (None, *result[:7], result[7] if exchange is not None else None, None)
+
+    @staticmethod
+    def vmap(info: Any, in_dims: tuple[int | None, ...], *arguments: Any) -> Any:
+        """Run the loop once per sample."""
+        return per_sample(Loop.apply, info.batch_size, in_dims, *arguments)
+
+    @staticmethod
+    def jvp(ctx: Any, *_: Any) -> tuple[torch.Tensor | None, ...]:
+        """Get the tangents of the measured values by forward-mode autograd through `forward`."""
+
+        def measured(*tensors: torch.Tensor | None) -> tuple[torch.Tensor, ...]:
+            return forward(ctx.plan, *tensors, ctx.exchange_index)[2:]  # ty: ignore[invalid-argument-type]
+
+        return (*jvp(measured, ctx.saved_tensors), None, None)
