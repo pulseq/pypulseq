@@ -14,6 +14,7 @@ from mr2.data.acq_filters import is_image_acquisition
 from mr2.operators.SignalModel import SignalModel
 from typing_extensions import Self
 
+from mr1.model.inflow import LongitudinalInput
 from mr1.model.phantom import MAP_NAMES, SimPhantom, make_voxels, maps_shape, simulation_dtype
 from mr1.pdg.data import Voxels, VoxelShape
 from mr1.pdg.execute import PulseModel, execute
@@ -145,6 +146,9 @@ class PDGSignalModel(
         exchange_rate: torch.Tensor | float | None = None,
         diffusion_tensor: torch.Tensor | None = None,
         transmit: torch.Tensor | None = None,
+        magnetization_units: str = 'voxel',
+        voxel_volume: torch.Tensor | None = None,
+        inflow: LongitudinalInput | None = None,
     ) -> None:
         """Initialize the model.
 
@@ -190,6 +194,16 @@ class PDGSignalModel(
             (its phase adds to the pulse phase), for the RF shims of the sequence: a pulse with shim weights ``w``
             sees ``relative_b1 · Σ_c w_c · transmit[c]``, one without a shim ``relative_b1 · Σ_c transmit[c]``.
             None: a single channel; RF shims of one channel then scale the pulses, others are ignored.
+
+        magnetization_units, voxel_volume
+            Magnetization convention and optional volumes [m³], see `make_voxels`.
+        inflow
+            Prescribed longitudinal input, see `LongitudinalInput`. Times start
+            at the first simulated RF center, including when pulses are split.
+            Input during finite pulses uses the same center-splitting approximation
+            as relaxation; set ``max_pulse_segment`` and check convergence.
+            Inflow disables signal-based pruning, since the prepass assumes no
+            external input. This limits this initial implementation to short sequences.
         """
         super().__init__()
         if rebuild not in ('layout', 'always', 'never'):
@@ -211,16 +225,23 @@ class PDGSignalModel(
         self.diffusion_tensor = diffusion_tensor
 
         self.transmit = transmit
+
+        self.magnetization_units = magnetization_units
+        self.voxel_volume = voxel_volume
+        self.inflow = inflow
         self.plan: ExecutionPlan | None = None
         """The execution plan, or None before the first call."""
         self._plan_key: tuple[Any, ...] | None = None
 
     def _apply(self, fn: Callable[[torch.Tensor], torch.Tensor], recurse: bool = True) -> Self:
         super()._apply(fn, recurse=recurse)
-        for name in ('csm', 'transmit', 'exchange_rate', 'diffusion_tensor'):
+        for name in ('csm', 'transmit', 'voxel_volume', 'exchange_rate', 'diffusion_tensor'):
             value = getattr(self, name)
             if isinstance(value, torch.Tensor) and name not in self._buffers and name not in self._parameters:
                 setattr(self, name, fn(value))
+        if self.inflow is not None:
+            values = fn(self.inflow.values)
+            self.inflow = LongitudinalInput(self.inflow.times.to(device=values.device), values)
         if self.plan is not None:
             device = fn(torch.empty(0, device=self.plan.device)).device
             self.plan = self.plan.to(device)
@@ -343,7 +364,15 @@ class PDGSignalModel(
         """Get what the plan depends on besides the parameters: the event layout, the voxel grid and the settings."""
         adc = bytes(events.adc.tolist())
         grid = tuple(maps_shape(maps)[-3:])
-        settings = (self.pruning, self.pulses, self.voxel_shape, self.fov.zyx, self.slice_samples)
+        settings = (
+            self.pruning,
+            self.pulses,
+            self.voxel_shape,
+            self.fov.zyx,
+            self.slice_samples,
+            self.magnetization_units,
+            self.inflow is not None,
+        )
         return (events.event_counts, device, adc, grid, maps.get('diffusion_tensor') is not None, *settings)
 
     def _build_plan(
@@ -352,11 +381,10 @@ class PDGSignalModel(
         if not events.acquisitions:
             raise ValueError('The sequence has no ADC samples after its first RF pulse')
         with torch.no_grad():
-            voxels = make_voxels(
-                maps, self.fov, None, self.voxel_shape, self.m0_threshold, self.slice_samples, self.transmit
-            )
+            voxels = self._voxels(maps)
         tissues = tissues_from_voxels(voxels) if tissues is None else tissues
-        self.plan = build_plan(events, tissues, voxels, self.pruning, self.pulses)
+        pruning = self.pruning if self.inflow is None else Pruning.none()
+        self.plan = build_plan(events, tissues, voxels, pruning, self.pulses)
         self._plan_key = self._plan_rebuild_key(events, maps, self.plan.device)
         return self.plan
 
@@ -381,7 +409,8 @@ class PDGSignalModel(
         Parameters
         ----------
         m0
-            Equilibrium magnetization (proton density), real or complex.
+            Equilibrium magnetization, real or complex. Per-cell moment by default;
+            density in ``magnetization_units='density'`` mode.
         t1
             Longitudinal relaxation time [s].
         t2
@@ -484,7 +513,12 @@ class PDGSignalModel(
                 setattr(header, name, torch.as_tensor(value, dtype=torch.float64).reshape(-1).tolist())
         if (protocol_name := definitions.get('Name')) is not None:
             header.protocol_name = str(protocol_name)
-        return KData(header, data, trajectory)
+        result = KData(header, data, trajectory)
+        # mr2 containers may reduce repeats with an absolute tolerance. SI volume
+        # integration can put distinct ADC samples below that tolerance. Preserve
+        # the actual raw samples, their gradients, and their full acquisition grid.
+        result.data = data
+        return result
 
     def _simulate(
         self, maps: Maps, acquisition_filter_criterion: AcquisitionFilter | None = is_image_acquisition
@@ -505,10 +539,23 @@ class PDGSignalModel(
         layout = ReadoutLayout(
             events.acquisitions, events.labels, encoding_fov, acquisition_filter_criterion, events.acq_info
         )
-        voxels = make_voxels(
-            maps, self.fov, self.csm, self.voxel_shape, self.m0_threshold, self.slice_samples, self.transmit
-        )
+        voxels = self._voxels(maps)
         return layout.reshape(execute(plan, events, voxels, pulses=self.pulses)), events, layout
+
+    def _voxels(self, maps: Maps) -> Voxels:
+        """Apply the same geometry, units and input in the planning and simulation passes."""
+        return make_voxels(
+            maps,
+            self.fov,
+            csm=self.csm,
+            voxel_shape=self.voxel_shape,
+            m0_threshold=self.m0_threshold,
+            slice_samples=self.slice_samples,
+            transmit=self.transmit,
+            magnetization_units=self.magnetization_units,
+            voxel_volume=self.voxel_volume,
+            inflow=self.inflow,
+        )
 
 
 def simulate(
@@ -534,5 +581,8 @@ def simulate(
     -------
         The simulated `mr2.data.KData`.
     """
+    options.setdefault('magnetization_units', phantom.magnetization_units)
+    options.setdefault('voxel_volume', phantom.voxel_volume)
+    options.setdefault('inflow', phantom.inflow)
     model = PDGSignalModel(sequence, csm, phantom.fov, phantom.voxel_shape, **options)
     return model.kdata(**phantom.maps())  # ty: ignore[invalid-argument-type]

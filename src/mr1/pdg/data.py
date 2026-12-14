@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import torch
 
 from mr1._warn import warn
+
+if TYPE_CHECKING:
+    from mr1.model.inflow import LongitudinalInput
 
 SINC_EDGE_OFFSET = 0.5
 """Half-step offset of the smoothed `'sinc'` voxel cutoff [cycles/m]."""
@@ -75,6 +78,11 @@ class Voxels:
     def diffusion_rates(self) -> torch.Tensor:
         """One or six diffusion rates per voxel."""
         return self.d[None] if self.diffusion_tensor is None else self.diffusion_tensor
+
+    integration_weight: torch.Tensor | None = None
+    """Cell volumes [m³] `(voxels,)` in density mode. Readout only; `m0` shares these over slice samples."""
+    inflow: LongitudinalInput | None = None
+    """Input with flattened values `(knots, voxels)`, in longitudinal magnetization per second."""
 
     def __post_init__(self) -> None:
         """Check the layout of the pools and of the transmit channels."""

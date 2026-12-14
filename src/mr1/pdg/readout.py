@@ -476,6 +476,8 @@ def measure(
     """
     dtype = voxels.dtype
     coil = (voxels.coil * voxels.m0).T
+    if voxels.integration_weight is not None:
+        coil = coil * voxels.integration_weight[:, None]
     shift = torch.zeros_like(voxels.b0) if voxels.shift is None else voxels.shift
     signal_re, signal_im = Readout.apply(
         plan,

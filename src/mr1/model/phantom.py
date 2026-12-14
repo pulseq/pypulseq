@@ -11,6 +11,7 @@ from mr2.data import CsmData, Dataclass, SpatialDimension
 from mr2.phantoms.brainweb import VALUES_3T_RANDOMIZED, BrainwebTissue
 from typing_extensions import Self
 
+from mr1.model.inflow import LongitudinalInput
 from mr1.pdg.data import Voxels, VoxelShape
 
 MAP_NAMES = ('m0', 't1', 't2', 't2dash', 'adc', 'b0', 'relative_b1', 'initial', 'chemical_shift', 'exchange')
@@ -54,6 +55,9 @@ def make_voxels(
     m0_threshold: float | None = 1e-6,
     slice_samples: int = 1,
     transmit: torch.Tensor | None = None,
+    magnetization_units: str = 'voxel',
+    voxel_volume: torch.Tensor | None = None,
+    inflow: LongitudinalInput | None = None,
 ) -> Voxels:
     """Flatten parameter maps on a voxel grid into the voxels to simulate.
 
@@ -84,19 +88,43 @@ def make_voxels(
         Transmit field of each channel `(channels, z, y, x)`, real or complex, relative to ``relative_b1``
         (its phase adds to the pulse phase), for RF shims: see `mr1.pdg.Voxels.transmit`. None: one channel.
 
+    magnetization_units
+        ``'voxel'`` preserves the per-cell amplitude convention. ``'density'``
+        integrates magnetization density with voxel volumes [m³] at readout,
+        after thresholding. Applies equally to initial and equilibrium signal.
+    voxel_volume
+        Optional positive volumes [m³], broadcastable to ``(z, y, x)`` in density
+        mode. Default: ``prod(fov) / prod(grid)``. Slice samples share this volume.
+    inflow
+        Prescribed longitudinal magnetization input. Nonzero input retains a
+        voxel even if its initial and equilibrium magnetization vanish.
+
     Returns
     -------
         The voxels.
     """
     if slice_samples < 1:
         raise ValueError('slice_samples must be at least 1')
+    if magnetization_units not in ('voxel', 'density'):
+        raise ValueError("magnetization_units must be 'voxel' or 'density'")
+    if voxel_volume is not None and magnetization_units != 'density':
+        raise ValueError('voxel_volume requires density units')
+    if voxel_volume is not None and voxel_volume.is_complex():
+        raise ValueError('Voxel volumes must be real')
     shape = maps_shape(maps)
+
+    def flatten_map(value: torch.Tensor, *, leading_dims: int = 0) -> torch.Tensor:
+        """Broadcast and subdivide the voxel grid, preserving leading axes such as input knots."""
+        leading, grid = value.shape[:leading_dims], value.shape[leading_dims:]
+        value = value.reshape(*leading, *((1,) * (len(shape) - len(grid))), *grid)
+        return value.expand(*leading, *shape).repeat_interleave(slice_samples, -3).flatten(leading_dims)
+
     device = maps['m0'].device  # ty: ignore[missing-union-attribute]
-    dtype = simulation_dtype(*maps.values())
+    dtype = simulation_dtype(*maps.values(), None if inflow is None else inflow.values, voxel_volume)
     exchange, initial = maps.get('exchange'), maps.get('initial')
-    absolute = exchange is not None or initial is not None
+    absolute = exchange is not None or initial is not None or inflow is not None
     if absolute and any(value is not None and value.is_complex() for value in (maps['m0'], initial)):
-        raise ValueError('m0 and initial must be real with an initial magnetization or exchange')
+        raise ValueError('m0 and initial must be real with an initial magnetization, exchange or inflow')
     flat = {}
     for name in MAP_NAMES[:-1]:
         value = maps.get(name)
@@ -107,17 +135,31 @@ def make_voxels(
             value = torch.full((), MAP_DEFAULTS[name], device=device, dtype=target)
         else:
             value = value.to(device=device, dtype=target)
-        flat[name] = value.expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
+        flat[name] = flatten_map(value)
     tensor = maps.get('diffusion_tensor')
     if tensor is not None:
         matrix = tensor.to(device, dtype)
         matrix = (matrix + matrix.mT) * 0.5
         for index, (i, j) in enumerate(((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))):
-            flat[f'd{index}'] = matrix[..., i, j].expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
+            flat[f'd{index}'] = flatten_map(matrix[..., i, j])
     phase = maps.get('pool_phase')
     if phase is not None:
-        flat['pool_phase'] = phase.to(device).expand(shape).repeat_interleave(slice_samples, -3).reshape(-1)
+        flat['pool_phase'] = flatten_map(phase.to(device))
     grid, tissues = shape[-3:], math.prod(shape[:-3])
+    volume = None
+    if magnetization_units == 'density':
+        volume = torch.as_tensor(
+            math.prod(fov.zyx) / math.prod(grid) if voxel_volume is None else voxel_volume,
+            device=device,
+            dtype=dtype,
+        ).expand(grid)
+        if not bool((torch.isfinite(volume) & (volume > 0)).all()):
+            raise ValueError('Voxel volumes must be finite and positive')
+        volume = flatten_map(volume)
+    if inflow is not None:
+        values = inflow.values.to(device=device, dtype=dtype)
+        values = flatten_map(values, leading_dims=1)
+        inflow = LongitudinalInput(inflow.times.to(device=device), values)
     spatial = (grid[0] * slice_samples, *grid[1:])  # as simulated
     if exchange is not None:
         if exchange.ndim not in (2, 5) or len(shape) != 4 or exchange.shape[:2] != (tissues, tissues):
@@ -153,6 +195,9 @@ def make_voxels(
         transmit = transmit.conj()  # the engine's sense of rotation, like b1
     # Magnetization of a voxel: a pool without any can still receive it by exchange.
     magnetization = torch.maximum(flat['m0'].detach().abs(), flat['initial'].detach().abs())
+    if inflow is not None:
+        # Presence only: input rates and magnetization have different units.
+        magnetization = torch.where(inflow.values.detach().ne(0).any(0), float('inf'), magnetization)
     if exchange is not None:
         magnetization = magnetization.unflatten(0, (tissues, -1)).amax(0).repeat(tissues)
     if m0_threshold is not None:
@@ -163,6 +208,10 @@ def make_voxels(
         if transmit is not None:
             transmit = transmit.index_select(1, keep)
         magnetization = magnetization.index_select(0, keep)
+        if volume is not None:
+            volume = volume.index_select(0, keep)
+        if inflow is not None:
+            inflow = LongitudinalInput(inflow.times, inflow.values.index_select(1, keep))
         if component is not None:
             component = component.index_select(0, keep)
         if exchange is not None:  # the same spatial voxels of every pool
@@ -195,13 +244,19 @@ def make_voxels(
         voxel_shape=voxel_shape,
         component=component,
         transmit=transmit,
+        integration_weight=volume,
+        inflow=inflow,
         **pools,
     )
 
 
 @dataclasses.dataclass(frozen=True)
 class Pool:
-    """One pool of a voxel for `SimPhantom.from_pools`, e.g. a metabolite. SI units; maps `(z, y, x)` or scalars."""
+    """One pool for `SimPhantom.from_pools`, with maps `(z, y, x)` or scalars.
+
+    Time and frequency use SI units; magnetization follows the phantom's
+    ``magnetization_units`` convention.
+    """
 
     t1: torch.Tensor | float
     """Longitudinal relaxation time [s]."""
@@ -219,16 +274,18 @@ class Pool:
     """Apparent diffusion coefficient [m²/s]."""
 
 
-class SimPhantom(Dataclass):
+class SimPhantom(Dataclass, auto_reduce_repeats=False):
     """Tissue maps on a voxel grid: a convenience container for `mr1.PDGSignalModel`.
 
     All maps broadcast to `(*tissues, z, y, x)`. Leading dimensions hold
     multiple tissue components per voxel (partial volume): their signals add
-    up, and each component gets its own prepass. SI units throughout.
+    up, and each component gets its own prepass. Geometry, time and frequency use
+    SI units; magnetization follows ``magnetization_units``. Map shapes are
+    preserved, including uniform grids and small cell-volume weights.
     """
 
     m0: torch.Tensor
-    """Equilibrium magnetization (proton density), real or complex."""
+    """Equilibrium magnetization, real or complex: per-cell moment by default, density in density mode."""
     t1: torch.Tensor
     """Longitudinal relaxation time [s]."""
     t2: torch.Tensor
@@ -255,6 +312,12 @@ class SimPhantom(Dataclass):
     `m0` and `initial` are then real. None: no exchange."""
     voxel_shape: VoxelShape = 'sinc'
     """Intra-voxel dephasing model, see `mr1.pdg.data.Voxels.dephasing`."""
+    magnetization_units: str = 'voxel'
+    """``'voxel'``: per-cell amplitudes (legacy); ``'density'``: magnetization per m³."""
+    voxel_volume: torch.Tensor | None = None
+    """Optional cell volumes [m³] in density mode; default from the FOV and grid."""
+    inflow: LongitudinalInput | None = None
+    """Prescribed longitudinal magnetization input, independent of thermal recovery."""
 
     @classmethod
     def from_pools(
@@ -262,7 +325,7 @@ class SimPhantom(Dataclass):
         pools: Mapping[str, Pool],
         fov: SpatialDimension[float],
         exchange: Mapping[tuple[str, str], torch.Tensor | float] | None = None,
-        **kwargs: torch.Tensor | str,
+        **kwargs: torch.Tensor | str | LongitudinalInput | None,
     ) -> Self:
         """Create a phantom of named pools, e.g. the metabolites of a hyperpolarized experiment.
 
@@ -314,7 +377,7 @@ class SimPhantom(Dataclass):
         t2dash: Mapping[str, float] | float = float('inf'),
         adc: Mapping[str, float] | float = 0.0,
         rng: torch.Generator | None = None,
-        **kwargs: torch.Tensor | str,
+        **kwargs: torch.Tensor | str | LongitudinalInput | None,
     ) -> Self:
         """Create a phantom with one tissue component per Brainweb class.
 
@@ -377,4 +440,14 @@ class SimPhantom(Dataclass):
         transmit: torch.Tensor | None = None,
     ) -> Voxels:
         """Flatten the phantom into the voxels to simulate, see `make_voxels`."""
-        return make_voxels(self.maps(), self.fov, csm, self.voxel_shape, m0_threshold, transmit=transmit)
+        return make_voxels(
+            self.maps(),
+            self.fov,
+            csm=csm,
+            voxel_shape=self.voxel_shape,
+            m0_threshold=m0_threshold,
+            transmit=transmit,
+            magnetization_units=self.magnetization_units,
+            voxel_volume=self.voxel_volume,
+            inflow=self.inflow,
+        )
