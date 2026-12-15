@@ -1807,6 +1807,18 @@ class Sequence:
                                     ]
                                 )
                             )
+                        elif abs(grad.tt[0] / self.grad_raster_time - 0.5) < 1e-6:
+                            # Oversampled arbitrary gradient: its first sample is on the half raster (an extended
+                            # trapezoid always starts on a raster edge), add the first and last points
+                            out_len[j] += len(grad.tt) + 2
+                            shape_pieces[j].append(
+                                np.array(
+                                    [
+                                        curr_dur + grad.delay + np.concatenate(([0], grad.tt, [grad.shape_dur])),
+                                        np.concatenate(([grad.first], grad.waveform, [grad.last])),
+                                    ]
+                                )
+                            )
                         else:  # Extended trapezoid
                             out_len[j] += len(grad.tt)
                             shape_pieces[j].append(
@@ -1883,6 +1895,9 @@ class Sequence:
                 wave_data.append(np.zeros((2, 0)))
                 continue
 
+            if j < len(grad_channels):
+                self._ramp_gradient_pieces_at_gaps(shape_pieces[j], grad_channels[j])
+
             # If the first element of the next shape has the same time as
             # the last element of the previous shape, drop the first
             # element of the next shape.
@@ -1898,6 +1913,62 @@ class Sequence:
                 raise Warning('Time vector elements are not monotonically increasing.')
 
         return wave_data
+
+    def _ramp_gradient_pieces_at_gaps(self, pieces: list[np.ndarray], channel: str) -> None:
+        """
+        Insert zero-valued samples around gaps between consecutive gradient waveform pieces of one channel.
+
+        If two consecutive gradient events are separated by more than one gradient raster interval, linear
+        interpolation between their boundary samples would create an artificial gradient across the whole gap
+        whenever one of the boundary amplitudes is non-zero. Following MATLAB Pulseq (`waveforms_and_times()`),
+        a ramp to zero within half a gradient raster interval is forced at such boundaries and a warning is
+        issued. Boundary amplitudes within a small tolerance (1 Hz/m) of zero are set to zero without a warning.
+
+        `pieces` is modified in place; the gradient events themselves are not changed.
+
+        Parameters
+        ----------
+        pieces : list of np.ndarray
+            Waveform pieces of shape (2, N) with time points and amplitudes, one per gradient event, in temporal order.
+        channel : str
+            Name of the gradient channel, used in warning messages.
+        """
+        # MATLAB Pulseq uses 1e-6 Hz/m here (marked as TODO), but amplitudes restored from a .seq file (e.g. 'last'
+        # of pre-v1.5 files) carry errors of this order; 1 Hz/m is the tolerance MATLAB Pulseq uses for gradient
+        # continuity checks, which also originates from the library compression.
+        amp_tol = 1  # Hz/m
+        half_raster = self.grad_raster_time / 2
+
+        for i in range(1, len(pieces)):
+            prev, cur = pieces[i - 1], pieces[i]
+            if prev[0, -1] + self.grad_raster_time + eps >= cur[0, 0]:
+                continue  # Adjacent or nearly adjacent events: keep the waveform as it is
+
+            if prev[1, -1] != 0:
+                if abs(prev[1, -1]) > amp_tol:
+                    warn(
+                        f'waveforms(): forcing ramp-down from a non-zero gradient sample on axis {channel} at '
+                        f't={round(1e6 * prev[0, -1])} us. Check your sequence, some calculations are possibly '
+                        "wrong. If using make_arbitrary_grad() consider using explicit values for 'first' and "
+                        "'last' and setting them correctly.",
+                        stacklevel=3,
+                    )
+                    pieces[i - 1] = np.hstack((prev, [[prev[0, -1] + half_raster], [0]]))
+                else:
+                    prev[1, -1] = 0
+
+            if cur[1, 0] != 0:
+                if abs(cur[1, 0]) > amp_tol:
+                    warn(
+                        f'waveforms(): forcing ramp-up to a non-zero gradient sample on axis {channel} at '
+                        f't={round(1e6 * cur[0, 0])} us. Check your sequence, some calculations are possibly '
+                        "wrong. If using make_arbitrary_grad() consider using explicit values for 'first' and "
+                        "'last' and setting them correctly.",
+                        stacklevel=3,
+                    )
+                    pieces[i] = np.hstack(([[cur[0, 0] - half_raster], [0]], cur))
+                else:
+                    cur[1, 0] = 0
 
     def waveforms_and_times(
         self,
