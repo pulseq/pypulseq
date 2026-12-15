@@ -1,6 +1,7 @@
 import math
 from copy import copy
 from types import SimpleNamespace
+from typing import Any
 from warnings import warn
 
 import numpy as np
@@ -235,7 +236,7 @@ def make_slr(
     system: Opts | None = None,
     pulse_cfg: SigpyPulseOpts | None = None,
     disp: bool = False,
-):
+) -> tuple[np.ndarray, np.ndarray, Any]:
     """Design a Shinnar-LeRoux RF pulse using sigpy.
 
     Parameters
@@ -313,7 +314,7 @@ def make_sms(
     system: Opts | None = None,
     pulse_cfg: SigpyPulseOpts | None = None,
     disp: bool = False,
-):
+) -> tuple[np.ndarray, np.ndarray, Any]:
     """Design a simultaneous multi-slice (SMS) RF pulse using sigpy.
 
     Parameters

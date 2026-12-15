@@ -16,8 +16,8 @@ from pypulseq.utils.tracing import trace, trace_enabled
 
 def add_gradients(
     grads: list[SimpleNamespace],
-    max_grad: int = 0,
-    max_slew: int = 0,
+    max_grad: float = 0.0,
+    max_slew: float = 0.0,
     system: Opts | None = None,
 ) -> SimpleNamespace:
     """
@@ -85,7 +85,13 @@ def add_gradients(
         return grad
 
     # Find out the general delay of all gradients and other statistics
-    delays, firsts, lasts, durs, is_trap, is_arb, is_osa = [], [], [], [], [], [], []
+    delays: list[float] = []
+    firsts: list[float] = []
+    lasts: list[float] = []
+    durs: list[float] = []
+    is_trap: list[bool] = []
+    is_arb: list[bool] = []
+    is_osa: list[bool] = []
     for ii in range(len(grads)):
         if grads[ii].channel != channel:
             raise ValueError('Cannot add gradients on different channels.')
@@ -100,24 +106,24 @@ def add_gradients(
             lasts.append(0.0)
         else:
             tt_rast = grads[ii].tt / system.grad_raster_time
-            is_arb.append(np.all(np.abs(tt_rast + 0.5 - np.arange(1, len(tt_rast) + 1))) < eps)
-            is_osa.append(np.all(np.abs(tt_rast - 0.5 * np.arange(1, len(tt_rast) + 1)) < eps))
+            is_arb.append(bool(np.all(np.abs(tt_rast + 0.5 - np.arange(1, len(tt_rast) + 1))) < eps))
+            is_osa.append(bool(np.all(np.abs(tt_rast - 0.5 * np.arange(1, len(tt_rast) + 1)) < eps)))
             firsts.append(grads[ii].first)
             lasts.append(grads[ii].last)
 
     # Check if we only have arbitrary grads on irregular time samplings, optionally mixed with trapezoids
-    is_etrap = np.logical_and.reduce((np.logical_not(is_trap), np.logical_not(is_arb), np.logical_not(is_osa)))
+    is_etrap = np.logical_and(np.logical_and(np.logical_not(is_trap), np.logical_not(is_arb)), np.logical_not(is_osa))
     if np.all(np.logical_or(is_trap, is_etrap)):
         # Keep shapes still rather simple
-        times = []
+        time_points: list[float] = []
         for ii in range(len(grads)):
             g = grads[ii]
             if g.type == 'trap':
-                times.extend(cumsum(g.delay, g.rise_time, g.flat_time, g.fall_time))
+                time_points.extend(cumsum(g.delay, g.rise_time, g.flat_time, g.fall_time))
             else:
-                times.extend(g.delay + g.tt)
+                time_points.extend(g.delay + g.tt)
 
-        times = np.unique(times)
+        times = np.unique(time_points)
         dt = times[1:] - times[:-1]
         ieps = np.flatnonzero(dt < eps)
         if np.any(ieps):
@@ -131,10 +137,10 @@ def add_gradients(
             g = grads[ii]
             if g.type == 'trap':
                 if g.flat_time > 0:  # Trapezoid or triangle
-                    tt = list(cumsum(g.delay, g.rise_time, g.flat_time, g.fall_time))
+                    tt = np.array(cumsum(g.delay, g.rise_time, g.flat_time, g.fall_time))
                     waveform = [0, g.amplitude, g.amplitude, 0]
                 else:
-                    tt = list(cumsum(g.delay, g.rise_time, g.fall_time))
+                    tt = np.array(cumsum(g.delay, g.rise_time, g.fall_time))
                     waveform = [0, g.amplitude, 0]
             else:
                 tt = g.delay + g.tt
@@ -163,10 +169,12 @@ def add_gradients(
         return grad
 
     # Convert to numpy.ndarray for fancy-indexing later on
-    firsts, lasts = np.array(firsts), np.array(lasts)
-    common_delay = np.min(delays)
+    firsts_array = np.array(firsts)
+    lasts_array = np.array(lasts)
+    delays_array = np.array(delays)
+    common_delay = np.min(delays_array)
     total_duration = np.max(durs)
-    durs = np.array(durs)
+    durs_array = np.array(durs)
 
     # Convert everything to a regularly-sampled waveform
     waveforms = {}
@@ -246,15 +254,15 @@ def add_gradients(
         max_slew=max_slew,
         max_grad=max_grad,
         delay=common_delay,
-        oversampling=np.any(is_osa),
-        first=np.sum(firsts[delays == common_delay]),
-        last=np.sum(lasts[durs == total_duration]),
+        oversampling=bool(np.any(is_osa)),
+        first=np.sum(firsts_array[delays_array == common_delay]),
+        last=np.sum(lasts_array[durs_array == total_duration]),
     )
     # Fix the first and the last values
     # First is defined by the sum of firsts with the minimal delay (common_delay)
     # Last is defined by the sum of lasts with the maximum duration (total_duration == durs.max())
-    grad.first = np.sum(firsts[np.array(delays) == common_delay])
-    grad.last = np.sum(lasts[durs == durs.max()])
+    grad.first = np.sum(firsts_array[delays_array == common_delay])
+    grad.last = np.sum(lasts_array[durs_array == durs_array.max()])
 
     if trace_enabled():
         grad.trace = trace()

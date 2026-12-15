@@ -47,12 +47,12 @@ def align(**kwargs: SimpleNamespace | list[SimpleNamespace]) -> list[SimpleNames
     objects = []
     for curr_align in alignment_specs:
         objects_to_align = kwargs[curr_align]
-        curr_align = alignment_options.index(curr_align)
+        curr_align_index = alignment_options.index(curr_align)
         if isinstance(objects_to_align, (list, np.ndarray, tuple)):
-            alignments.extend([curr_align] * len(objects_to_align))
+            alignments.extend([curr_align_index] * len(objects_to_align))
             objects.extend(objects_to_align)
         elif isinstance(objects_to_align, SimpleNamespace):
-            alignments.extend([curr_align])
+            alignments.extend([curr_align_index])
             objects.append(objects_to_align)
 
     dur = calc_duration(*objects)

@@ -96,11 +96,13 @@ def make_block_pulse(
         warn('Using default 4 ms duration for block pulse.')
         duration = 4e-3
     elif duration is None:
+        assert bandwidth is not None
         if time_bw_product is not None and time_bw_product > 0:
             duration = time_bw_product / bandwidth
         else:
             duration = 1 / (4 * bandwidth)
 
+    assert duration is not None
     n_samples = round(duration / system.rf_raster_time)
     t = np.array([0, n_samples]) * system.rf_raster_time
     signal = flip_angle / (2 * np.pi) / duration * np.ones_like(t)

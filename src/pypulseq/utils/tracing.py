@@ -51,7 +51,7 @@ def trace() -> traceback.StackSummary:
     traceback.StackSummary
         Call stack summary.
     """
-    f = sys._getframe().f_back.f_back  # type: ignore
+    f = sys._getframe().f_back.f_back  # type: ignore[union-attr]
     return traceback.extract_stack(f, limit=_trace_limit)
 
 

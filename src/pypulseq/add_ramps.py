@@ -8,7 +8,7 @@ from pypulseq.opts import Opts
 
 
 def add_ramps(
-    k: list | np.ndarray | tuple,
+    k: list[np.ndarray] | tuple[np.ndarray, ...] | np.ndarray,
     max_grad: int = 0,
     max_slew: int = 0,
     rf: SimpleNamespace | None = None,
@@ -62,7 +62,7 @@ def add_ramps(
         system = copy(system)
         system.max_slew = max_slew
 
-    k = np.vstack(k)
+    k = np.vstack(list(k))
     num_channels = k.shape[0]
     k = np.vstack((k, np.zeros((3 - num_channels, k.shape[1]))))  # Pad with zeros if needed
 

@@ -1,14 +1,22 @@
-from collections.abc import Iterable
+from typing import overload
 
 import numpy as np
 
 
+@overload
+def convert(from_value: float, from_unit: str, gamma: float = 42.576e6, to_unit: str = '') -> float: ...
+
+
+@overload
+def convert(from_value: np.ndarray, from_unit: str, gamma: float = 42.576e6, to_unit: str = '') -> np.ndarray: ...
+
+
 def convert(
-    from_value: float | Iterable,
+    from_value: float | np.ndarray,
     from_unit: str,
     gamma: float = 42.576e6,
     to_unit: str = '',
-) -> float | Iterable:
+) -> float | np.ndarray:
     """
     Converts gradient amplitude or slew rate from unit `from_unit` to unit `to_unit` with gyromagnetic ratio `gamma`.
 

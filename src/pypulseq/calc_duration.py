@@ -1,5 +1,6 @@
-import numbers
 from types import SimpleNamespace
+
+import numpy as np
 
 from pypulseq.block_to_events import block_to_events
 
@@ -37,16 +38,28 @@ def calc_duration(*args: SimpleNamespace | dict | float | int | None) -> float:
 
     events = block_to_events(*args)
 
-    duration = 0.0
+    # Extension containers (e.g. `block.trigger` or `block.label`) are passed through unflattened
+    # when given directly; they map extension counters to the actual events.
+    flat_events: list[SimpleNamespace | dict | float | int | None] = []
     for event in events:
+        if isinstance(event, dict):
+            flat_events.extend(event.values())
+        else:
+            flat_events.append(event)
+
+    duration = 0.0
+    for event in flat_events:
         if event is None:
             continue
-        if isinstance(event, numbers.Real):  # block_duration field
+        if isinstance(event, (int, float, np.integer, np.floating)):  # block_duration field
             assert duration <= event
             duration = event
             continue
 
-        if not isinstance(event, (dict, SimpleNamespace)):
+        if isinstance(event, dict):
+            # Label dictionaries contain zero-duration label events.
+            continue
+        if not isinstance(event, SimpleNamespace):
             raise TypeError('input(s) should be of type SimpleNamespace or a dict() in case of LABELINC or LABELSET')
 
         if event.type == 'delay':

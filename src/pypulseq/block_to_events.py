@@ -1,7 +1,18 @@
 from types import SimpleNamespace
+from typing import Any, overload
+
+BlockEvent = SimpleNamespace | dict[Any, Any] | float | int | None
 
 
-def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace, ...]:
+@overload
+def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace | float, ...]: ...
+
+
+@overload
+def block_to_events(*args: BlockEvent) -> tuple[BlockEvent, ...]: ...
+
+
+def block_to_events(*args: BlockEvent) -> tuple[BlockEvent, ...]:
     """
     Converts `args` from a block to a list of events. If `args` is already a list of event(s), returns it unmodified.
 
@@ -19,17 +30,15 @@ def block_to_events(*args: SimpleNamespace | float) -> tuple[SimpleNamespace, ..
         events = list(vars(args[0]).values())  # Get all attrs
         events = list(filter(lambda filter_none: filter_none is not None, events))  # Filter None attributes
         events = __get_label_events_if_any(*events)  # Flatten label events from dict datatype
-        events = tuple(events)
+        return tuple(events)
 
-    else:  # args is a tuple of events
-        return args
-
-    return events
+    # args is a tuple of events
+    return args
 
 
-def __get_label_events_if_any(*events: list) -> list:
+def __get_label_events_if_any(*events: BlockEvent) -> list[BlockEvent]:
     # Are any of the events labels? If yes, extract them from dict()
-    final_events = []
+    final_events: list[BlockEvent] = []
     for e in events:
         if isinstance(e, dict):  # Only labels are stored as dicts
             final_events.extend(e.values())

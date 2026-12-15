@@ -139,3 +139,22 @@ markers = ["sigpy: tests that require sigpy"]
 skip = '.git*'
 check-hidden = true
 ignore-words-list = 'te,fo,nd,maked,datas,iten,itel,tread,Reson,Ser'
+
+# MyPy section
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+check_untyped_defs = true
+warn_no_return = true
+warn_unreachable = true
+exclude = ["examples", "doc"]
+enable_error_code = ["ignore-without-code", "truthy-bool"]
+warn_unused_ignores = true
+strict_equality = true
+warn_redundant_casts = true
+disallow_incomplete_defs = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["sigpy", "sigpy.*", "sounddevice", "mplcursors"]
+ignore_missing_imports = true

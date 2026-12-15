@@ -10,7 +10,9 @@ from pypulseq.opts import Opts
 from pypulseq.utils.tracing import trace, trace_enabled
 
 
-def calculate_shortest_params_for_area(area: float, max_slew: float, max_grad: float, grad_raster_time: float):
+def calculate_shortest_params_for_area(
+    area: float, max_slew: float, max_grad: float, grad_raster_time: float
+) -> tuple[float, float, float, float]:
     """Calculate the shortest possible rise_time, flat_time, and fall_time for a given area."""
 
     # Calculate initial rise time constrained by max slew rate
@@ -35,7 +37,7 @@ def calculate_shortest_params_for_area(area: float, max_slew: float, max_grad: f
     return amplitude, rise_time, flat_time, fall_time
 
 
-def calculate_shortest_rise_time(amplitude: float, max_slew: float, grad_raster_time: float):
+def calculate_shortest_rise_time(amplitude: float, max_slew: float, grad_raster_time: float) -> float:
     """Calculate the shortest possible rise / fall time for a given amplitude and slew rate."""
 
     return math.ceil(max(abs(amplitude) / max_slew, grad_raster_time) / grad_raster_time) * grad_raster_time
@@ -184,6 +186,7 @@ def make_trapezoid(
         )
 
     if calc_path == 'area':
+        assert area is not None
         # We have area and duration.
         if duration is not None and flat_time is None:
             if rise_time is None:
@@ -206,6 +209,7 @@ def make_trapezoid(
                 if fall_time is None:
                     fall_time = rise_time
 
+                assert fall_time is not None
                 amplitude2 = area / (duration - 0.5 * rise_time - 0.5 * fall_time)
                 possible = duration >= (rise_time + fall_time) and abs(amplitude2) <= max_grad
                 if not possible:
@@ -213,6 +217,8 @@ def make_trapezoid(
                         f'Requested area is too large for this gradient. Probably amplitude is violated '
                         f'{round(abs(amplitude2) / max_grad * 100)}'
                     )
+            assert rise_time is not None
+            assert fall_time is not None
             flat_time = duration - rise_time - fall_time
             amplitude2 = area / (rise_time / 2 + fall_time / 2 + flat_time)
 
@@ -220,6 +226,7 @@ def make_trapezoid(
             if rise_time is None:
                 raise ValueError('Must supply `rise_time` when `area` and `flat_time` is provided.')
 
+            assert rise_time is not None
             amplitude2 = area / (rise_time + flat_time)
 
         else:
@@ -231,13 +238,17 @@ def make_trapezoid(
             )
 
     elif calc_path == 'flat_area':
+        assert flat_area is not None
         # Check and raise invalid input sets
         if duration is not None:
             raise NotImplementedError('Flat Area + Duration input pair is not implemented yet.')
         elif flat_time is not None:
             amplitude2 = flat_area / flat_time
+        else:
+            raise ValueError('Must supply `flat_time` when `flat_area` is provided.')
 
     elif calc_path == 'amplitude':
+        assert amplitude is not None
         if rise_time is None:
             rise_time = abs(amplitude) / max_slew
             rise_time = math.ceil(rise_time / system.grad_raster_time) * system.grad_raster_time
@@ -247,15 +258,21 @@ def make_trapezoid(
 
         amplitude2 = amplitude
         if duration is not None and flat_time is None:
+            assert rise_time is not None
+            assert fall_time is not None
             flat_time = duration - rise_time - fall_time
         elif flat_time is not None and duration is None:
             pass
         else:
             raise ValueError('Must supply `duration` or `flat_time` when `amplitude` is provided.')
 
+    assert amplitude2 is not None
     if rise_time is None and fall_time is None:
         rise_time = fall_time = calculate_shortest_rise_time(amplitude2, max_slew, system.grad_raster_time)
 
+    assert rise_time is not None
+    assert fall_time is not None
+    assert flat_time is not None
     if abs(amplitude2) > max_grad + eps:
         raise ValueError(f'Refined amplitude ({abs(amplitude2):0.0f} Hz/m) is larger than max ({max_grad:0.0f} Hz/m).')
 

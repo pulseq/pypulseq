@@ -1,22 +1,26 @@
+from __future__ import annotations
+
 import math
-import numbers
 import warnings
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
 from pypulseq.block_to_events import block_to_events
 from pypulseq.compress_shape import compress_shape
 from pypulseq.decompress_shape import decompress_shape
-from pypulseq.event_lib import EventLibrary
 from pypulseq.opts import Opts
 from pypulseq.rotate_3d import rotate_3d
 from pypulseq.Sequence.ext_grad_check import ext_grad_check
 from pypulseq.supported_labels_rf_use import get_supported_labels
 from pypulseq.utils.tracing import trace_enabled
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
-def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
+
+def set_block(self: Sequence, block_index: int, *args: SimpleNamespace | float) -> None:
     """
     Replace block at index with new block provided as block structure, add sequence block, or create a new block
     from events and store at position specified by index. The block or events are provided in uncompressed form and
@@ -58,8 +62,8 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
     """
     events = block_to_events(*args)
     new_block = np.zeros(7, dtype=np.int32)
-    duration = 0
-    rot_quaternion = None
+    duration: float = 0
+    rot_quaternion: np.ndarray | None = None
 
     check_g = {
         0: SimpleNamespace(start=(0, 0), stop=(0, 0)),
@@ -69,7 +73,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
     extensions = []
 
     for event in events:
-        if not isinstance(event, numbers.Real):  # If event is not a block duration
+        if not isinstance(event, (int, float, np.integer, np.floating)):  # If event is not a block duration
             if event.type == 'rf':
                 if new_block[1] != 0:
                     raise ValueError('Multiple RF events were specified in set_block')
@@ -106,7 +110,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
                 if hasattr(event, 'id'):
                     grad_id = event.id
                 else:
-                    grad_id, _ = register_grad_event(self, event)
+                    grad_id, _ = cast(tuple[int, list[int]], register_grad_event(self, event))
 
                 new_block[idx] = grad_id
                 duration = max(duration, grad_duration)
@@ -123,7 +127,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
                 if hasattr(event, 'id'):
                     trap_id = event.id
                 else:
-                    trap_id = register_grad_event(self, event)
+                    trap_id = cast(int, register_grad_event(self, event))
 
                 new_block[idx] = trap_id
                 duration = max(duration, event.delay + event.rise_time + event.flat_time + event.fall_time)
@@ -211,7 +215,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
         last one in the list by setting the reference to the next to 0 and then proceed with the other elements.
         """
         sort_idx = np.argsort([e['ref'] for e in extensions])
-        extensions = np.take(extensions, sort_idx)
+        extensions = [extensions[int(i)] for i in sort_idx]
         all_found = True
         extension_id = 0
         for i in range(len(extensions)):
@@ -268,7 +272,7 @@ def set_block(self, block_index: int, *args: SimpleNamespace | float) -> None:
     self.block_durations[block_index] = float(duration)
 
 
-def get_raw_block_content_IDs(self, block_index: int) -> SimpleNamespace:  # noqa: N802
+def get_raw_block_content_IDs(self: Sequence, block_index: int) -> SimpleNamespace:  # noqa: N802
     """
     Returns PyPulseq block content IDs at `block_index` position in `self.block_events`.
 
@@ -313,7 +317,7 @@ def get_raw_block_content_IDs(self, block_index: int) -> SimpleNamespace:  # noq
     return raw_block
 
 
-def get_block(self, block_index: int, add_IDs: bool = False) -> SimpleNamespace:  # noqa: N803
+def get_block(self: Sequence, block_index: int, add_IDs: bool = False) -> SimpleNamespace:  # noqa: N803
     """
     Returns PyPulseq block at `block_index` position in `self.block_events`.
 
@@ -603,7 +607,7 @@ def get_block_gradients(block: SimpleNamespace, system: Opts) -> list[SimpleName
     grads_in = [g for g in (block.gx, block.gy, block.gz) if g is not None]
     rotated = rotate_3d(*grads_in, rotation=block.rotation.rot_quaternion, system=system)
 
-    grads = [None, None, None]
+    grads: list[SimpleNamespace | None] = [None, None, None]
     for g in rotated:
         if getattr(g, 'type', None) in ('grad', 'trap'):
             grads[['x', 'y', 'z'].index(g.channel)] = g
@@ -611,7 +615,7 @@ def get_block_gradients(block: SimpleNamespace, system: Opts) -> list[SimpleName
     return grads
 
 
-def register_adc_event(self, event: EventLibrary) -> tuple[int, int]:
+def register_adc_event(self: Sequence, event: SimpleNamespace) -> tuple[int, int]:
     """
 
     Parameters
@@ -669,7 +673,7 @@ def register_adc_event(self, event: EventLibrary) -> tuple[int, int]:
     return adc_id, shape_id
 
 
-def register_control_event(self, event: SimpleNamespace) -> int:
+def register_control_event(self: Sequence, event: SimpleNamespace) -> int:
     """
 
     Parameters
@@ -703,7 +707,7 @@ def register_control_event(self, event: SimpleNamespace) -> int:
     return control_id
 
 
-def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[int]]:
+def register_grad_event(self: Sequence, event: SimpleNamespace) -> int | tuple[int, list[int]]:
     """
     Parameters
     ----------
@@ -788,8 +792,10 @@ def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[i
     elif event.type == 'trap':
         return grad_id
 
+    raise AssertionError('unreachable')
 
-def register_label_event(self, event: SimpleNamespace) -> int:
+
+def register_label_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -818,7 +824,7 @@ def register_label_event(self, event: SimpleNamespace) -> int:
     return label_id
 
 
-def register_soft_delay_event(self, event: SimpleNamespace) -> int:
+def register_soft_delay_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -863,7 +869,7 @@ def register_soft_delay_event(self, event: SimpleNamespace) -> int:
     return soft_delay_id
 
 
-def register_rf_shim_event(self, event: SimpleNamespace) -> int:
+def register_rf_shim_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -876,15 +882,15 @@ def register_rf_shim_event(self, event: SimpleNamespace) -> int:
         ID of registered RF shim event.
     """
     # Interleave magnitudes and phases: (magn_c1, phase_c1, magn_c2, phase_c2, ...)
-    data = np.stack((np.abs(event.shim_vector), np.angle(event.shim_vector)), axis=-1).ravel()
-    data = tuple(data.tolist())
+    data_array = np.stack((np.abs(event.shim_vector), np.angle(event.shim_vector)), axis=-1).ravel()
+    data = tuple(data_array.tolist())
     rf_shim_id, found = self.rf_shim_library.find_or_insert(new_data=data)
     if self.use_block_cache and found:
         self.block_cache.clear()
     return rf_shim_id
 
 
-def register_rotation_event(self, event: SimpleNamespace) -> int:
+def register_rotation_event(self: Sequence, event: SimpleNamespace) -> int:
     """
     Parameters
     ----------
@@ -914,7 +920,7 @@ def register_rotation_event(self, event: SimpleNamespace) -> int:
     return rotation_id
 
 
-def register_rf_event(self, event: SimpleNamespace) -> tuple[int, list[int]]:
+def register_rf_event(self: Sequence, event: SimpleNamespace) -> tuple[int, list[int]]:
     """
     Parameters
     ----------
@@ -943,13 +949,13 @@ def register_rf_event(self, event: SimpleNamespace) -> tuple[int, list[int]]:
         shape_ids = [0, 0, 0]
 
         mag_shape = compress_shape(mag)
-        data = np.concatenate(([mag_shape.num_samples], mag_shape.data))
-        shape_ids[0], found = self.shape_library.find_or_insert(data)
+        mag_data = np.concatenate(([mag_shape.num_samples], mag_shape.data))
+        shape_ids[0], found = self.shape_library.find_or_insert(mag_data)
         may_exist = may_exist & found
 
         phase_shape = compress_shape(phase)
-        data = np.concatenate(([phase_shape.num_samples], phase_shape.data))
-        shape_ids[1], found = self.shape_library.find_or_insert(data)
+        phase_data = np.concatenate(([phase_shape.num_samples], phase_shape.data))
+        shape_ids[1], found = self.shape_library.find_or_insert(phase_data)
         may_exist = may_exist & found
 
         t_regular = (np.floor(event.t / self.rf_raster_time) == np.arange(len(event.t))).all()
@@ -958,8 +964,8 @@ def register_rf_event(self, event: SimpleNamespace) -> tuple[int, list[int]]:
             shape_ids[2] = 0
         else:
             time_shape = compress_shape(event.t / self.rf_raster_time)
-            data = [time_shape.num_samples, *time_shape.data]
-            shape_ids[2], found = self.shape_library.find_or_insert(data)
+            time_data = [time_shape.num_samples, *time_shape.data]
+            shape_ids[2], found = self.shape_library.find_or_insert(time_data)
             may_exist = may_exist & found
 
     use = 'u'  # Undefined

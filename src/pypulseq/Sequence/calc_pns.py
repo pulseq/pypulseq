@@ -1,16 +1,24 @@
+from __future__ import annotations
+
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from pypulseq import Sequence
 from pypulseq.utils.safe_pns_prediction import safe_gwf_to_pns, safe_plot
 from pypulseq.utils.siemens.asc_to_hw import asc_to_hw
 from pypulseq.utils.siemens.readasc import readasc
 
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
+
 
 def calc_pns(
-    obj: Sequence, hardware: SimpleNamespace, time_range: list[float] | None = None, do_plots: bool = True
+    obj: Sequence,
+    hardware: SimpleNamespace | str,
+    time_range: tuple[float, float] | list[float] | None = None,
+    do_plots: bool = True,
 ) -> tuple[bool, np.ndarray, np.ndarray, np.ndarray]:
     """
     Calculate PNS using safe model implementation by Szczepankiewicz and Witzel
@@ -59,20 +67,24 @@ def calc_pns(
     # Sample gradients
     gw = np.zeros((t.shape[0], ng))
     for i in range(ng):
-        if gw_pp[i] is not None:
-            gw[:, i] = gw_pp[i](t)
+        grad_waveform_pp = gw_pp[i]
+        if grad_waveform_pp is not None:
+            gw[:, i] = grad_waveform_pp(t)
 
     if do_plots:
         plt.figure()
         for i in range(ng):
-            if gw_pp[i] is not None:
-                plt.plot(gw_pp[i].x[1:-1], gw_pp[i].c[1, :-1])
+            grad_waveform_pp = gw_pp[i]
+            if grad_waveform_pp is not None:
+                plt.plot(grad_waveform_pp.x[1:-1], grad_waveform_pp.c[1, :-1])
         plt.title('gradient wave form, in Hz/m')
 
     if isinstance(hardware, str):
         # this loads the parameters from the provided text file
         asc, _ = readasc(hardware)
         hardware = asc_to_hw(asc)
+        if hardware is None:
+            raise ValueError('Could not derive hardware parameters from the provided ASC file')
 
     # use the Szczepankiewicz' and Witzel's implementation
     [pns_comp, res] = safe_gwf_to_pns(

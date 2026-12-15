@@ -1,4 +1,5 @@
 import re
+from typing import Any
 
 
 def readasc(filename: str) -> tuple[dict, dict]:
@@ -29,7 +30,8 @@ def readasc(filename: str) -> tuple[dict, dict]:
     RuntimeError
         If a line contains an assignment but cannot be parsed.
     """
-    asc, extra = {}, {}
+    asc: dict[Any, Any] = {}
+    extra: dict[Any, Any] = {}
 
     # Read asc file and convert it into a dictionary structure
     with open(filename, encoding='utf-8') as fp:

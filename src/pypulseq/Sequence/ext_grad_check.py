@@ -11,7 +11,13 @@ if typing.TYPE_CHECKING:
     from pypulseq.Sequence.sequence import Sequence
 
 
-def ext_grad_check(self: Sequence, block_index: int, check_g: dict, duration: float, rot_quaternion=None) -> None:
+def ext_grad_check(
+    self: Sequence,
+    block_index: int,
+    check_g: dict,
+    duration: float,
+    rot_quaternion: np.ndarray | list[float] | tuple[float, ...] | None = None,
+) -> None:
     """
     Check the gradient continuity of the block that is being set at `block_index`.
 

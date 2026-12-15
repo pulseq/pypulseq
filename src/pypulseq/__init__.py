@@ -5,17 +5,17 @@ import numpy as np
 # =========
 # VERSION
 # =========
-__version__ = importlib.metadata.version("pypulseq")
+__version__: str = importlib.metadata.version("pypulseq")
 
 
 # =========
 # BANKER'S ROUNDING FIX
 # =========
-def round_half_up(n, decimals=0):
+def round_half_up(n: float, decimals: int = 0) -> float:
     """
     Avoid banker's rounding inconsistencies; from https://realpython.com/python-rounding/#rounding-half-up
     """
-    multiplier = 10**decimals
+    multiplier: int = 10**decimals
     return math.floor(abs(n) * multiplier + 0.5) / multiplier
 
 

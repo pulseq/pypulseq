@@ -95,7 +95,7 @@ def make_arbitrary_grad(
 
     if first is None or last is None:
 
-        def extrap(a, b):
+        def extrap(a: float, b: float) -> float:
             # extrapolate by 1 gradient raster (oversampling)
             # or by 1/2 gradient of the raster (non-oversampling)
             return 2 * a - b if oversampling else 0.5 * (3 * a - b)

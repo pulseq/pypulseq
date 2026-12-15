@@ -8,10 +8,10 @@ from pypulseq.scale_grad import scale_grad
 from pypulseq.utils.tracing import trace, trace_enabled
 
 
-def __get_grad_abs_mag(grad: SimpleNamespace) -> np.ndarray:
+def __get_grad_abs_mag(grad: SimpleNamespace) -> float:
     if grad.type == 'trap':
-        return abs(grad.amplitude)
-    return np.max(np.abs(grad.waveform))
+        return float(abs(grad.amplitude))
+    return float(np.max(np.abs(grad.waveform)))
 
 
 def rotate(*args: SimpleNamespace, angle: float, axis: str, system: Opts | None = None) -> list[SimpleNamespace]:
@@ -69,9 +69,9 @@ def rotate(*args: SimpleNamespace, angle: float, axis: str, system: Opts | None 
 
     # Now every gradient to be rotated generates two new gradients: one on the original axis and one on the other from
     # the axes_to_rotate list
-    rotated1 = []
-    rotated2 = []
-    max_mag = 0  # Measure of relevant amplitude
+    rotated1: list[SimpleNamespace] = []
+    rotated2: list[SimpleNamespace] = []
+    max_mag = 0.0  # Measure of relevant amplitude
     for i in range(len(i_rotate1)):
         g = args[i_rotate1[i]]
         max_mag = max(max_mag, __get_grad_abs_mag(g))
@@ -98,21 +98,21 @@ def rotate(*args: SimpleNamespace, angle: float, axis: str, system: Opts | None 
             rotated2.pop(i)
 
     # Add gradients on the corresponding axis together
-    g = []
+    combined_grads: list[SimpleNamespace] = []
     if len(rotated1) != 0:
-        g.append(add_gradients(grads=rotated1, system=system))
+        combined_grads.append(add_gradients(grads=rotated1, system=system))
 
     if len(rotated2) != 0:
-        g.append(add_gradients(grads=rotated2, system=system))
+        combined_grads.append(add_gradients(grads=rotated2, system=system))
 
     # Eliminate zero amplitude gradients
-    for i in range(len(g) - 1, -1, -1):
-        if __get_grad_abs_mag(g[i]) < threshold:
-            g.pop(i)
+    for i in range(len(combined_grads) - 1, -1, -1):
+        if __get_grad_abs_mag(combined_grads[i]) < threshold:
+            combined_grads.pop(i)
 
     # Export
-    bypass = np.take(args, i_bypass)
-    rotated_grads = [*bypass, *g]
+    bypass: list[SimpleNamespace] = [args[i] for i in i_bypass]
+    rotated_grads = [*bypass, *combined_grads]
 
     if trace_enabled():
         for grad in rotated_grads:

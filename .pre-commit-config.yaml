@@ -37,6 +37,19 @@ repos:
       additional_dependencies:
         - tomli; python_version<'3.11'
 
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v2.4.1
+    hooks:
+      - id: mypy
+        pass_filenames: false
+        always_run: true
+        args: [src]
+        additional_dependencies:
+          - numpy
+          - types-requests
+          - matplotlib
+          - scipy-stubs
+
 ci:
   autofix_commit_msg: |
     [pre-commit] auto fixes from pre-commit hooks

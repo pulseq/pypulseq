@@ -1,15 +1,18 @@
+from __future__ import annotations
+
 import subprocess
 from pathlib import Path
 from sys import platform
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pypulseq import Sequence
+if TYPE_CHECKING:
+    from pypulseq.Sequence.sequence import Sequence
 
 # Dictionary containing scanner definitions, target (groups), and the scanner
 # detection cache.
-scanner_definitions = {}
-scanner_targets = {}
-scanner_cache = {}
+scanner_definitions: dict[str, ScannerDefinition] = {}
+scanner_targets: dict[str, list[str]] = {}
+scanner_cache: dict[str | None, tuple[str, ScannerDefinition]] = {}
 
 
 class ScannerDefinition:
@@ -83,7 +86,7 @@ def register_scanner(name: str, definition: ScannerDefinition, groups: list[str]
                 scanner_targets[g].append(name)
 
 
-def detect_scanner(target: str | None = None, clear_cache: bool = False) -> tuple[str, ScannerDefinition]:
+def detect_scanner(target: str | None = None, clear_cache: bool = False) -> tuple[str | None, ScannerDefinition | None]:
     """
     Detects whether any known scanner is available for installing pulseq
     sequences.
@@ -217,6 +220,7 @@ class SiemensDefinition(ScannerDefinition):
         name: str = 'external',
         local_filename: str = 'external.seq',
         remove_local_file: bool = True,
+        **kwargs: Any,
     ) -> bool:
         """
         Install the sequence to this Siemens scanner.
@@ -250,6 +254,10 @@ class SiemensDefinition(ScannerDefinition):
         bool
             True if the install was successful.
         """
+        if kwargs:
+            unexpected = next(iter(kwargs))
+            raise TypeError(f"install() got an unexpected keyword argument '{unexpected}'")
+
         # Save the sequence to a local file
         seq.write(local_filename)
 
