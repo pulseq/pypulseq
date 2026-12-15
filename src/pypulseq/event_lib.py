@@ -32,8 +32,8 @@ class EventLibrary:
         Key-value pairs of event keys and corresponding data.
     type : dict{str, str}
         Key-value pairs of event keys and corresponding event types.
-    keymap : dict{str, int}
-        Key-value pairs of data values and corresponding event keys.
+    keymap : dict{tuple, int}
+        Key-value pairs of event type/data keys and corresponding event keys.
     """
 
     def __init__(self, numpy_data=False):
@@ -49,7 +49,23 @@ class EventLibrary:
         s += '\ntype: ' + str(len(self.type))
         return s
 
-    def find(self, new_data: np.ndarray) -> tuple[int, bool]:
+    def _key(self, new_data: np.ndarray, data_type: str = '') -> tuple:
+        """
+        Create the lookup key for event data and its type.
+
+        Event types distinguish otherwise identical events, such as RF pulses
+        with different intended uses, and are therefore part of the key.
+        """
+        if self.numpy_data:
+            new_data = np.asarray(new_data)
+            new_data.flags.writeable = False
+            data_key = new_data.tobytes()
+        else:
+            data_key = tuple(new_data)
+
+        return data_type, data_key
+
+    def find(self, new_data: np.ndarray, data_type: str = '') -> tuple[int, bool]:
         """
         Finds data `new_data` in event library.
 
@@ -57,6 +73,8 @@ class EventLibrary:
         ----------
         new_data : numpy.ndarray
             Data to be found in event library.
+        data_type : str, default=str()
+            Type of data.
 
         Returns
         -------
@@ -65,11 +83,7 @@ class EventLibrary:
         found : bool
             If `new_data` was found in the event library or not.
         """
-        if self.numpy_data:
-            new_data = np.asarray(new_data)
-            key = new_data.tobytes()
-        else:
-            key = tuple(new_data)
+        key = self._key(new_data, data_type)
 
         if key in self.keymap:
             key_id = self.keymap[key]
@@ -104,9 +118,7 @@ class EventLibrary:
         if self.numpy_data:
             new_data = np.asarray(new_data)
             new_data.flags.writeable = False
-            key = new_data.tobytes()
-        else:
-            key = tuple(new_data)
+        key = self._key(new_data, data_type)
 
         if key in self.keymap:
             key_id = self.keymap[key]
@@ -155,20 +167,36 @@ class EventLibrary:
         if self.numpy_data:
             new_data = np.asarray(new_data)
             new_data.flags.writeable = False
-            key = new_data.tobytes()
-        else:
-            key = tuple(new_data)
 
         self.data[key_id] = new_data
         if data_type != '':
             self.type[key_id] = data_type
 
+        key = self._key(new_data, self.type.get(key_id, ''))
         self.keymap[key] = key_id
 
         if key_id >= self.next_free_ID:
             self.next_free_ID = key_id + 1  # Update next_free_id
 
         return key_id
+
+    def set_type(self, key_id: int, data_type: str) -> None:
+        """
+        Set the type of an existing event and update its lookup key.
+        """
+        if key_id not in self.data:
+            raise KeyError(f'Event ID {key_id} not found in library')
+
+        old_key = self._key(self.data[key_id], self.type.get(key_id, ''))
+        if self.keymap.get(old_key) == key_id:
+            del self.keymap[old_key]
+
+        if data_type != '':
+            self.type[key_id] = data_type
+        else:
+            self.type.pop(key_id, None)
+
+        self.keymap[self._key(self.data[key_id], data_type)] = key_id
 
     def get(self, key_id: int) -> dict:
         """
@@ -223,8 +251,10 @@ class EventLibrary:
         new_data : numpy.ndarray
         data_type : str, default=str()
         """
-        if key_id in self.data and self.data[key_id] in self.keymap:
-            del self.keymap[self.data[key_id]]
+        if key_id in self.data:
+            old_key = self._key(self.data[key_id], self.type.get(key_id, ''))
+            if self.keymap.get(old_key) == key_id:
+                del self.keymap[old_key]
 
         self.insert(key_id, new_data, data_type)
 
