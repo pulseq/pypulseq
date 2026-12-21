@@ -519,3 +519,16 @@ def test_matches_matlab_reference():
         e = by_type(outputs[block_index], event_type)
         assert e.freq_offset == pytest.approx(freq_offset, rel=1e-12, abs=1e-9)
         assert e.phase_offset == pytest.approx(phase_offset, rel=1e-12, abs=1e-12)
+
+
+def test_rotation_extension_composition_matches_matlab():
+    gx = trap('x', 1000)
+    r_block = rz(0.4)
+    fov = pp.TransformFOV(rotation=rx(0.7), use_rotation_extension=True, system=system)
+    out = fov.apply_to_block(gx, pp.make_rotation(rot_matrix=r_block))
+    # Quaternion returned by the MATLAB implementation for the same input
+    np.testing.assert_allclose(
+        by_type(out, 'rot3D').rot_quaternion,
+        [0.920647799997774, 0.336062680702129, 0.0681232779382683, 0.18662454822853],
+        atol=1e-12,
+    )

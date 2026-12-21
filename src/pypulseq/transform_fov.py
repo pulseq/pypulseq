@@ -6,6 +6,7 @@ from warnings import warn
 
 import numpy as np
 from scipy.interpolate import PPoly
+from scipy.spatial.transform import Rotation
 
 from pypulseq import eps
 from pypulseq.block_to_events import block_to_events
@@ -309,13 +310,7 @@ class TransformFOV:
                     tt = g.delay + g.tt
                     waveform = g.waveform
 
-                breaks, coefs, tt_extended, waveform_extended = _generate_breaks_coefs(
-                    g, tt, waveform, grad_raster_time, t_start, t_end
-                )
-                f_pp = PPoly(coefs.T, breaks)
-                fi_pp = f_pp.antiderivative()
-                fi_breaks = fi_pp.x
-                fi_coefs = fi_pp.c.T
+                f_pp, tt_extended, waveform_extended = _gradient_pp(g, tt, waveform, grad_raster_time, t_start, t_end)
                 shift = self.translation[i]
 
                 # 2 - apply the RF and ADC phase and frequency offsets of the current gradient only
@@ -327,9 +322,7 @@ class TransformFOV:
                         if _is_grad_const(tt_extended, waveform_extended, t_s, t_e):
                             # Constant gradient: adjust the frequency and phase offsets of the RF or ADC event
                             freq = shift * float(f_pp(t_s))
-                            phase_cycle = _frac(
-                                _accurate_mod_pp(fi_breaks, fi_coefs, t_s, shift) - freq * (t_s - e.delay)
-                            )
+                            phase_cycle = np.mod(_accurate_mod_pp(f_pp, t_s, shift) - freq * (t_s - e.delay), 1)
                             e.freq_offset = e.freq_offset + freq
                             e.phase_offset = e.phase_offset + 2 * np.pi * phase_cycle
                         elif e.type == 'rf':
@@ -337,12 +330,12 @@ class TransformFOV:
                             f_center = float(f_pp(rf.delay + rf.center))
                             freq = shift * f_center
                             rf.freq_offset = rf.freq_offset + freq
-                            fi_center_shift = _accurate_mod_pp(fi_breaks, fi_coefs, rf.delay + rf.center, shift)
-                            phase_cycle = _frac(fi_center_shift - freq * rf.center)
+                            fi_center_shift = _accurate_mod_pp(f_pp, rf.delay + rf.center, shift)
+                            phase_cycle = np.mod(fi_center_shift - freq * rf.center, 1)
                             rf.phase_offset = rf.phase_offset + 2 * np.pi * phase_cycle
-                            phase_cycle_vector = _accurate_mod_pp(fi_breaks, fi_coefs, rf.t + rf.delay, shift)
-                            phase_cycle_vector = _frac(
-                                phase_cycle_vector - f_center * (rf.t - rf.center) * shift - fi_center_shift
+                            phase_cycle_vector = _accurate_mod_pp(f_pp, rf.t + rf.delay, shift)
+                            phase_cycle_vector = np.mod(
+                                phase_cycle_vector - f_center * (rf.t - rf.center) * shift - fi_center_shift, 1
                             )
                             rf.signal = rf.signal * np.exp(1j * 2 * np.pi * phase_cycle_vector)
                         else:
@@ -351,16 +344,17 @@ class TransformFOV:
                             f_center = float(f_pp(adc.delay + adc_center))
                             freq = shift * f_center
                             adc.freq_offset = adc.freq_offset + freq
-                            fi_center_shift = _accurate_mod_pp(fi_breaks, fi_coefs, adc.delay + adc_center, shift)
+                            fi_center_shift = _accurate_mod_pp(f_pp, adc.delay + adc_center, shift)
                             # The -0.5 and +0.5 avoid unnecessary jumps for values that are very close to 0
-                            phase_cycle = _frac(-0.5 + _frac(0.5 + fi_center_shift - freq * adc_center))
+                            phase_cycle = np.mod(-0.5 + np.mod(0.5 + fi_center_shift - freq * adc_center, 1), 1)
                             adc.phase_offset = adc.phase_offset + 2 * np.pi * phase_cycle
                             adc_t = adc.dwell * (np.arange(adc.num_samples) + 0.5)
-                            phase_cycle_vector = _accurate_mod_pp(fi_breaks, fi_coefs, adc_t + adc.delay, shift)
-                            phase_cycle_vector = _frac(
-                                (-0.5 + _frac(0.5 - f_center * (adc_t - adc_center))) * shift
+                            phase_cycle_vector = _accurate_mod_pp(f_pp, adc_t + adc.delay, shift)
+                            phase_cycle_vector = np.mod(
+                                (-0.5 + np.mod(0.5 - f_center * (adc_t - adc_center), 1)) * shift
                                 + fi_center_shift
-                                + phase_cycle_vector
+                                + phase_cycle_vector,
+                                1,
                             )
                             if adc.phase_modulation is None:
                                 adc.phase_modulation = 2 * np.pi * phase_cycle_vector
@@ -368,8 +362,8 @@ class TransformFOV:
                                 adc.phase_modulation = adc.phase_modulation + 2 * np.pi * phase_cycle_vector
 
                 # 3 - update the phase cycle of the current block by the current gradient
-                phase_cycle_this_block = _frac(
-                    phase_cycle_this_block + _accurate_mod_pp(fi_breaks, fi_coefs, tt_extended[-1], shift)
+                phase_cycle_this_block = np.mod(
+                    phase_cycle_this_block + _accurate_mod_pp(f_pp, tt_extended[-1], shift), 1
                 )
 
             # Restore the gradients rotated backwards for 'NOROT'
@@ -377,7 +371,7 @@ class TransformFOV:
                 grads = grads_backup
 
             # 4 - update the phase stored for the next block
-            self._prior_phase_cycle = _frac(self._prior_phase_cycle + phase_cycle_this_block)
+            self._prior_phase_cycle = np.mod(self._prior_phase_cycle + phase_cycle_this_block, 1)
 
         # Rotation
         if self.rotation is not None and not self._labels['NOROT']:
@@ -386,7 +380,10 @@ class TransformFOV:
                     rot_ext_quaternion = self._rotation_quaternion
                 else:
                     # TODO: check left or right rotation
-                    rot_ext_quaternion = _quaternion_multiply(rot_ext_quaternion, self._rotation_quaternion)
+                    rot_ext_quaternion = (
+                        Rotation.from_quat(rot_ext_quaternion, scalar_first=True)
+                        * Rotation.from_quat(self._rotation_quaternion, scalar_first=True)
+                    ).as_quat(scalar_first=True)
             else:
                 grads = rotate_3d(*[g for g in grads if g is not None], rotation=self.rotation, system=self._system)
 
@@ -462,26 +459,24 @@ def _extract_time(event: SimpleNamespace) -> tuple[float, float]:
 
 def _is_grad_const(t: np.ndarray, amp: np.ndarray, t_start: float, t_end: float) -> bool:
     """Check whether the gradient with time points `t` and amplitudes `amp` is constant in [t_start, t_end]."""
-    index_s = np.flatnonzero(t <= t_start)
-    index_s = index_s[-1] if index_s.size > 0 else 0
-    index_e = np.flatnonzero(t >= t_end)
-    index_e = index_e[0] if index_e.size > 0 else len(t) - 1
+    index_s = max(np.searchsorted(t, t_start, side='right') - 1, 0)  # last point at or before t_start
+    index_e = min(np.searchsorted(t, t_end, side='left'), len(t) - 1)  # first point at or after t_end
     return bool(np.all(np.abs(amp[index_s : index_e + 1] - amp[index_s]) <= 1e-10))
 
 
-def _generate_breaks_coefs(
+def _gradient_pp(
     g: SimpleNamespace,
     tt: np.ndarray,
     waveform: np.ndarray,
     grad_raster_time: float,
     t_start: float | None,
     t_end: float | None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[PPoly, np.ndarray, np.ndarray]:
     """
-    Generate the breaks and the coefficients of the piecewise linear polynomial of a gradient.
+    Piecewise linear polynomial of a gradient with time points `tt` and amplitudes `waveform`.
 
-    Returns the breaks, the coefficients (one row [slope, offset] per interval) and the time points and amplitudes of
-    the gradient extended to the interval spanned by the RF and/or ADC events.
+    The polynomial is extended with zero intervals to [t_start, t_end], the time span of the RF and/or ADC events.
+    Also returns the time points and amplitudes of the gradient extended to the same span.
     """
     tt = np.asarray(tt, dtype=float).ravel()
     waveform = np.asarray(waveform, dtype=float).ravel()
@@ -489,78 +484,44 @@ def _generate_breaks_coefs(
         # Arbitrary gradient (as opposed to an extended trapezoid): add the first and last gradient amplitudes
         tt = np.concatenate(([tt[0] - grad_raster_time / 2], tt, [tt[-1] + grad_raster_time / 2]))
         waveform = np.concatenate(([g.first], waveform, [g.last]))
-    tt_extended = tt
-    waveform_extended = waveform
 
-    # Initial breaks and coefficients
-    b = tt_extended
     with np.errstate(divide='ignore', invalid='ignore'):
         slope = np.diff(waveform) / np.diff(tt)
     slope[~np.isfinite(slope)] = 0
-    c = np.stack((slope, waveform[:-1]), axis=1)
+    coefs = np.stack((slope, waveform[:-1]))
 
-    # Modify the breaks and coefficients if the RF or ADC events start (end) before (after) the first (last) time
-    # point of the gradient. Adding a 0 to the waveform instead would create a non-zero slope towards a non-zero
-    # g.first or g.last, i.e. a gradient that does not exist, so a [0, 0] row is added to the coefficients instead.
+    # Zero intervals are added to the coefficients rather than zero amplitudes to the waveform, which would create a
+    # non-zero slope towards a non-zero g.first or g.last, i.e. a gradient that does not exist
     if t_start is not None and t_start < tt[0]:
-        b = np.concatenate(([t_start], b))
-        c = np.concatenate(([[0, 0]], c))
-        tt_extended = np.concatenate(([t_start], tt_extended))
-        waveform_extended = np.concatenate(([0], waveform_extended))
+        tt = np.concatenate(([t_start], tt))
+        waveform = np.concatenate(([0], waveform))
+        coefs = np.concatenate((np.zeros((2, 1)), coefs), axis=1)
     if t_end is not None and t_end > tt[-1]:
-        b = np.concatenate((b, [t_end]))
-        c = np.concatenate((c, [[0, 0]]))
-        tt_extended = np.concatenate((tt_extended, [t_end]))
-        waveform_extended = np.concatenate((waveform_extended, [0]))
+        tt = np.concatenate((tt, [t_end]))
+        waveform = np.concatenate((waveform, [0]))
+        coefs = np.concatenate((coefs, np.zeros((2, 1))), axis=1)
 
-    return b, c, tt_extended, waveform_extended
-
-
-def _frac(x: float | np.ndarray) -> float | np.ndarray:
-    """Return the fractional part of `x`, in [0, 1)."""
-    return x - np.floor(x)
+    return PPoly(coefs, tt), tt, waveform
 
 
-def _accurate_mod_pp(breaks: np.ndarray, coefs: np.ndarray, t: float | np.ndarray, shift: float) -> float | np.ndarray:
+def _accurate_mod_pp(f_pp: PPoly, t: float | np.ndarray, shift: float) -> float | np.ndarray:
     """
-    Accurately calculate the phase cycle of a gradient at the time point(s) `t`.
+    Phase in cycles, modulo 1, accumulated at the time point(s) `t` by the gradient `f_pp` for the shift `shift`.
 
-    Takes the breaks and coefficients of the piecewise polynomial of the integrated gradient (one row per interval,
-    highest power first), calculates the area under each interval of the gradient up to `t`, multiplies it by `shift`
-    and returns the result modulo 1. The time points `t` must be sorted in ascending order.
+    The area of each interval of the gradient is multiplied by `shift` and taken modulo 1 before summation, which
+    keeps the precision for large k-space values.
     """
-    scalar_input = np.ndim(t) == 0
-    t = np.atleast_1d(np.asarray(t, dtype=float))
-    out = np.zeros(t.shape)
-    areas = []
-    i_breaks = 0
-    for c, t0 in enumerate(t):
-        index = np.flatnonzero(breaks <= t0)
-        index = index[-1] + 1 if index.size > 0 else 0  # number of breaks <= t0
+    breaks = f_pp.x
+    slope, offset = f_pp.c
+    dt = np.diff(breaks)
+    areas = np.mod(np.mod(0.5 * slope * shift * dt**2, 1) + np.mod(offset * shift * dt, 1), 1)
+    prior_areas = np.concatenate(([0], np.cumsum(areas)))  # sum of the areas of the intervals before each break
 
-        while index > i_breaks + 1:
-            i_breaks += 1
-            dt = breaks[i_breaks] - breaks[i_breaks - 1]
-            ab = coefs[i_breaks - 1, 0] * shift * dt**2
-            cd = coefs[i_breaks - 1, 1] * shift * dt
-            areas.append(_frac(_frac(ab) + _frac(cd)))
-
-        if t0 == breaks[i_breaks]:
-            area = _frac(sum(areas))
-        else:
-            dt = t0 - breaks[i_breaks]
-            ab_n = coefs[i_breaks, 0] * shift * dt**2
-            cd_n = coefs[i_breaks, 1] * shift * dt
-            area = _frac(_frac(sum(areas)) + _frac(ab_n) + _frac(cd_n))
-        out[c] = area
-
-    return out[0] if scalar_input else out
-
-
-def _quaternion_multiply(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
-    """Hamilton product of two quaternions [w, x, y, z]."""
-    q1 = np.asarray(q1, dtype=float)
-    q2 = np.asarray(q2, dtype=float)
-    vec = q1[0] * q2[1:] + q2[0] * q1[1:] + np.cross(q1[1:], q2[1:])
-    scalar = q1[0] * q2[0] - np.dot(q1[1:], q2[1:])
-    return np.concatenate(([scalar], vec))
+    t_arr = np.asarray(t, dtype=float)
+    i = np.clip(np.searchsorted(breaks, t_arr, side='right') - 1, 0, None)  # interval containing t
+    dt_n = t_arr - breaks[i]
+    on_break = dt_n == 0
+    i_n = np.where(on_break, 0, i)  # the interval after the last break is not used for t on a break
+    partial = np.mod(0.5 * slope[i_n] * shift * dt_n**2, 1) + np.mod(offset[i_n] * shift * dt_n, 1)
+    phase = np.where(on_break, np.mod(prior_areas[i], 1), np.mod(np.mod(prior_areas[i], 1) + partial, 1))
+    return float(phase) if phase.ndim == 0 else phase
