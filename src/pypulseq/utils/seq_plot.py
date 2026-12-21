@@ -574,6 +574,13 @@ def _seq_plot(
                     signal = np.concatenate([signal, [0]])
                     time = np.concatenate([time, [time[-1]]])
 
+                rf_shim = getattr(block, 'rf_shim', None)
+                if rf_shim is not None:
+                    time, signal, index_center = _ravel_rf_shim(time, signal, index_center, rf_shim.shim_vector)
+                    time_center = np.full(len(index_center), time_center)
+                    signal_is_real = max(np.abs(np.imag(signal))) / (max(np.abs(np.real(signal))) + eps) < 1e-6
+                    signal_is_imag = max(np.abs(np.real(signal))) / (max(np.abs(np.imag(signal))) + eps) < 1e-6
+
                 # Compute time vector with delay applied
                 time_with_delay = t_factor * (t0 + time + rf.delay)
                 time_center_with_delay = t_factor * (t0 + time_center + rf.delay)
@@ -748,3 +755,31 @@ def _seq_plot(
         return fig1, (sp11, sp12, sp13, sp21, sp22, sp23)
     else:
         return fig1, (sp11, sp12, sp13), fig2, (sp21, sp22, sp23)
+
+
+def _ravel_rf_shim(
+    time: np.ndarray, signal: np.ndarray, index_center: int, shim_vector: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Expand a shimmed RF pulse into one waveform per transmit channel, raveled on a repeated time base.
+
+    This is the multichannel layout of Roos et al., Magn Reson Med 2025 (doi:10.1002/mrm.30601): the channel
+    waveforms are concatenated and the time vector restarts for each channel, so a single polyline draws the
+    channels on top of each other. A NaN time sample closes each channel's segment, so the line breaks there
+    instead of drawing the return to the start of the next channel.
+
+    Returns
+    -------
+    time : np.ndarray
+        Time vector followed by NaN, repeated once per channel.
+    signal : np.ndarray
+        `shim_vector[c] * signal` followed by zero, for each channel `c`, concatenated.
+    index_center : np.ndarray
+        Index of the pulse centre in each channel's segment.
+    """
+    shim_vector = np.asarray(shim_vector, dtype=complex)
+    num_samples = len(signal) + 1
+    time = np.tile(np.append(time, np.nan), len(shim_vector))
+    signal = (shim_vector[:, None] * np.append(signal, 0)[None, :]).ravel()
+    index_center = index_center + num_samples * np.arange(len(shim_vector))
+    return time, signal, index_center
