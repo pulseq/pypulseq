@@ -249,7 +249,12 @@ class TransformFOV:
             # If the block uses the rotation extension and the object is configured not to use it, the gradients
             # are rotated now
             if not self._use_rotation_extension and rot_ext_quaternion is not None:
-                grads = _rotate_grads(grads, rot_ext_quaternion, self._system)
+                grads = rotate_3d(
+                    *[g for g in grads if g is not None],
+                    rotation=rot_ext_quaternion,
+                    system=self._system,
+                    prune_axes=False,
+                )
                 rot_ext_quaternion = None
 
             # In a block with 'NOROT' the gradients are rotated backwards, because we are normally in the local
@@ -259,7 +264,12 @@ class TransformFOV:
             grads_backup = None
             if self._labels['NOROT']:
                 grads_backup = grads
-                grads = _rotate_grads(grads, self.rotation.T, self._system)
+                grads = rotate_3d(
+                    *[g for g in grads if g is not None],
+                    rotation=self.rotation.T,
+                    system=self._system,
+                    prune_axes=False,
+                )
 
             # Phase cycle of the current block
             phase_cycle_this_block = 0
@@ -545,15 +555,6 @@ def _accurate_mod_pp(breaks: np.ndarray, coefs: np.ndarray, t: float | np.ndarra
         out[c] = area
 
     return out[0] if scalar_input else out
-
-
-def _rotate_grads(grads: list[SimpleNamespace | None], rotation: np.ndarray, system: Opts) -> list:
-    """Rotate the gradients [gx, gy, gz] and return them as [gx, gy, gz] again."""
-    rotated = rotate_3d(*[g for g in grads if g is not None], rotation=rotation, system=system)
-    out = [None, None, None]
-    for g in rotated:
-        out['xyz'.index(g.channel)] = g
-    return out
 
 
 def _quaternion_multiply(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:

@@ -459,6 +459,32 @@ def test_labels_nopos_disables_translation():
     assert rf2.phase_offset == 0
 
 
+def test_translation_in_norot_block_uses_physical_gradients():
+    # In a NOROT block the gradients are played unrotated, so the logical shift t acts as the physical shift R @ t
+    gx = pp.make_trapezoid('x', flat_area=5000, flat_time=1e-3, system=system)
+    rf = sinc_on_flat_top(gx)
+    r = rz(np.pi / 2)
+    t = np.array([0, 0.01, 0])
+    norot = pp.make_label(label='NOROT', type='SET', value=1)
+    out = pp.TransformFOV(rotation=r, translation=t, system=system).apply_to_block(rf, gx, norot)
+    assert by_type(out, 'rf').freq_offset == pytest.approx((r @ t)[0] * gx.amplitude)
+    gx2, gy2, _ = by_channel(out)
+    assert gx2.amplitude == gx.amplitude
+    assert gy2 is None
+
+
+def test_translation_with_input_rotation_extension_rotates_gradients_first():
+    gx = pp.make_trapezoid('x', flat_area=5000, flat_time=1e-3, system=system)
+    rf = sinc_on_flat_top(gx)
+    rot = pp.make_rotation(phi=np.pi / 2)
+    out = pp.TransformFOV(translation=[0, 0.01, 0], system=system).apply_to_block(rf, gx, rot)
+    assert by_type(out, 'rf').freq_offset == pytest.approx(0.01 * gx.amplitude)
+    assert by_type(out, 'rot3D') is None
+    gx2, gy2, _ = by_channel(out)
+    assert gx2 is None
+    assert gy2.amplitude == pytest.approx(gx.amplitude)
+
+
 # Reference values of the MATLAB implementation (Pulseq master, run in GNU Octave)
 
 
