@@ -775,7 +775,7 @@ def _ravel_rf_shim(
     signal : np.ndarray
         `shim_vector[c] * signal` followed by zero, for each channel `c`, concatenated.
     index_center : np.ndarray
-        Index of the pulse centre in each channel's segment.
+        Index of the pulse center in each channel's segment.
     """
     shim_vector = np.asarray(shim_vector, dtype=complex)
     num_samples = len(signal) + 1
