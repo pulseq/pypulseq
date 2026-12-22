@@ -37,7 +37,6 @@
 
    .. autosummary::
       :toctree:
-      :template: class_template.rst
    {% for item in module_classes %}
       {{ item }}
    {%- endfor %}
@@ -62,7 +61,6 @@
 
 .. autosummary::
    :toctree:
-   :template: module_template.rst
    :recursive:
 {% for item in modules %}
    {{ item }}

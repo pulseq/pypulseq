@@ -1,10 +1,13 @@
 import importlib
 import inspect
 import pkgutil
+import re
 import shutil
 from pathlib import Path
 
+import pypulseq
 from pypulseq import __version__
+from sphinx.util import logging
 
 project = 'PyPulseq'
 copyright = '2019-2026, PyPulseq maintainers'
@@ -127,6 +130,17 @@ def _remove_empty_tutorials_toctree(app, docname, source):
         source[0] = source[0].replace(_TUTORIALS_TOCTREE, '')
 
 
+def _check_api_completeness(app):
+    api = (Path(app.srcdir) / 'api.rst').read_text(encoding='utf-8')
+    documented = set(re.findall(r'^\s+(pypulseq\.[\w.]+)\s*$', api, re.MULTILINE))
+    for name, obj in vars(pypulseq).items():
+        if name.startswith('_') or not (inspect.isfunction(obj) or inspect.isclass(obj)):
+            continue
+        if f'pypulseq.{name}' not in documented:
+            logging.getLogger(__name__).warning('Public name pypulseq.%s is missing from docs/source/api.rst', name)
+
+
 def setup(app):
     _sync_tutorials(app)
+    app.connect('builder-inited', _check_api_completeness)
     app.connect('source-read', _remove_empty_tutorials_toctree)
