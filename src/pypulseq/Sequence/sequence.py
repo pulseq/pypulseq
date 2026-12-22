@@ -2,6 +2,7 @@ import math
 import numbers
 from collections import OrderedDict
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast, overload
 from warnings import warn
@@ -1295,13 +1296,13 @@ class Sequence:
             rf_plot=rf_plot,
         )
 
-    def read(self, file_path: str, detect_rf_use: bool = False, remove_duplicates: bool = True) -> None:
+    def read(self, file_path: str | Path, detect_rf_use: bool = False, remove_duplicates: bool = True) -> None:
         """
         Read `.seq` file from `file_path`.
 
         Parameters
         ----------
-        file_path : str
+        file_path : str or Path
             Path to `.seq` file to be read.
         detect_rf_use : bool, default=False
             If True, try to infer intended use of the RF pulses if `use` attributes are not set.
@@ -2043,7 +2044,7 @@ class Sequence:
 
     def write(
         self,
-        name: str,
+        name: str | Path,
         create_signature: bool = True,
         remove_duplicates: bool = True,
         check_timing: bool = True,
@@ -2056,7 +2057,7 @@ class Sequence:
 
         Parameters
         ----------
-        name : str
+        name : str or Path
             Filename of `.seq` file to be written to disk.
         create_signature : bool, default=True
             Boolean flag to indicate if the file has to be signed.

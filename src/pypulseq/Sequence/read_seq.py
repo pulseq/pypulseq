@@ -1,6 +1,7 @@
 import re
 import warnings
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,7 +14,7 @@ from pypulseq.event_lib import EventLibrary
 from pypulseq.supported_labels_rf_use import get_supported_labels
 
 
-def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
+def read(self, path: str | Path, detect_rf_use: bool | None = None, remove_duplicates: bool = True) -> None:
     """
     Load sequence from file - read the given filename and load sequence data into sequence object.
 
@@ -21,7 +22,7 @@ def read(self, path: str, detect_rf_use: bool | None = None, remove_duplicates: 
 
     Parameters
     ----------
-    path : Path
+    path : str or Path
         Path of sequence file to be read.
     detect_rf_use : bool, default=None
         Boolean flag to let the function infer the currently missing flags concerning the intended use of the RF pulses
