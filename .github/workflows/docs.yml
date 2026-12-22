@@ -30,7 +30,16 @@ jobs:
           MPLBACKEND: Agg
         run: sphinx-build -b html --keep-going docs/source docs/build/html
 
-      - name: Upload documentation artifact
+      - name: Upload documentation artifact for review
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Documentation
+          path: docs/build/html
+          retention-days: 14
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:
           path: docs/build/html
