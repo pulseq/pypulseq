@@ -35,11 +35,12 @@ mplcursors = ["mplcursors"]
 sound = ["sounddevice"]
 Qt = ["PySide6"]
 test = ["pre-commit", "pytest", "pytest-cov", "pytest-xdist"]
-docs = ["sphinx", "jinja2", "furo", "recommonmark"]
+docs = ["sphinx>=8", "furo", "myst-nb", "sphinx-autodoc-typehints", "sphinx-copybutton", "ipykernel"]
 
 [project.urls]
 Homepage = "https://github.com/pulseq/pypulseq"
 Issues = "https://github.com/pulseq/pypulseq/issues"
+Documentation = "https://pulseq.github.io/pypulseq/"
 
 [tool.setuptools]
 include-package-data = true
@@ -47,7 +48,7 @@ include-package-data = true
 [tool.ruff]
 line-length = 120
 extend-exclude = ["__init__.py"]
-exclude = ["doc/**"]
+exclude = ["docs/**"]
 
 # RUFF section
 [tool.ruff.lint]
