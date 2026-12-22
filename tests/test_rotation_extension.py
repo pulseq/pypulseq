@@ -232,7 +232,9 @@ def test_write_read_rotation(tmp_path, compare_seq_file):
     seq.write(file1)
 
     # RequiredExtensions definition must contain the ROTATIONS token
-    assert 'ROTATIONS' in seq.get_definition('RequiredExtensions').split()
+    required_extensions = seq.get_definition('RequiredExtensions')
+    assert isinstance(required_extensions, str)
+    assert 'ROTATIONS' in required_extensions.split()
 
     # The written file must contain the extension section
     content = Path(file1).read_text()

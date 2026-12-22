@@ -3,7 +3,7 @@ import numbers
 from collections import OrderedDict
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from warnings import warn
 
 try:
@@ -811,10 +811,10 @@ class Sequence:
         """
         return block.get_block(self, block_index)
 
-    def get_definition(self, key: str) -> str:
+    def get_definition(self, key: str) -> float | int | list | np.ndarray | str | tuple:
         """
         Return value of the definition specified by the key. These definitions can be added manually or read from the
-        header of a sequence file defined in the sequence header. An empty array is returned if the key is not defined.
+        header of a sequence file.
 
         See also `pypulseq.Sequence.sequence.Sequence.set_definition()`.
 
@@ -825,8 +825,8 @@ class Sequence:
 
         Returns
         -------
-        str
-            Definition identified by `key` if found, else returns ''.
+        float, int, list, np.ndarray, str or tuple
+            Definition identified by `key`, or an empty string if the key is not defined.
         """
         if key in self.definitions:
             return self.definitions[key]
@@ -1553,7 +1553,7 @@ class Sequence:
         ----------
         key : str
             Definition key.
-        value : int, list, np.ndarray, str or tuple
+        value : float, int, list, np.ndarray, str or tuple
             Definition value.
         """
         if key == 'FOV' and np.max(value) > 1:
@@ -2049,7 +2049,7 @@ class Sequence:
 
         # Mark the ROTATIONS extension as required so readers without support for it fail
         if len(self.rotation_library.data) != 0:
-            required_extensions = self.get_definition('RequiredExtensions')
+            required_extensions = cast(str, self.get_definition('RequiredExtensions'))
             if 'ROTATIONS' not in required_extensions.split():
                 self.set_definition('RequiredExtensions', (required_extensions.strip() + ' ROTATIONS').strip())
 
