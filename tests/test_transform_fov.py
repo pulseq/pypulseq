@@ -1,9 +1,12 @@
 """Tests for the TransformFOV class, ported from tests/testTransformFOV.m of the MATLAB Pulseq toolbox."""
 
+from copy import copy
+
 import numpy as np
 import pypulseq as pp
 import pytest
 from scipy.integrate import quad
+from scipy.spatial.transform import Rotation
 
 # Generous limits so that scaled gradients still fit within the hardware constraints
 # (scaling changes both amplitude and slew rate)
@@ -521,14 +524,129 @@ def test_matches_matlab_reference():
         assert e.phase_offset == pytest.approx(phase_offset, rel=1e-12, abs=1e-12)
 
 
-def test_rotation_extension_composition_matches_matlab():
+def physical_area_vector(events):
+    """Gradient areas as played, i.e. with the rotation extension of the block applied."""
+    area = area_vector(events)
+    rot = by_type(events, 'rot3D')
+    if rot is None:
+        return area
+    return Rotation.from_quat(rot.rot_quaternion, scalar_first=True).as_matrix() @ area
+
+
+@pytest.mark.parametrize(
+    ('use_rotation_extension', 'translation'),
+    [(True, None), (False, None), (False, [0, 0, 0]), (True, [0.01, 0, 0]), (False, [0.01, 0, 0])],
+)
+def test_fov_rotation_is_applied_after_the_block_rotation(use_rotation_extension, translation):
     gx = trap('x', 1000)
-    r_block = rz(0.4)
-    fov = pp.TransformFOV(rotation=rx(0.7), use_rotation_extension=True, system=system)
-    out = fov.apply_to_block(gx, pp.make_rotation(rot_matrix=r_block))
-    # Quaternion returned by the MATLAB implementation for the same input
-    np.testing.assert_allclose(
-        by_type(out, 'rot3D').rot_quaternion,
-        [0.920647799997774, 0.336062680702129, 0.0681232779382683, 0.18662454822853],
-        atol=1e-12,
+    r_block, r_fov = rz(0.4), rx(0.7)
+    fov = pp.TransformFOV(
+        rotation=r_fov, translation=translation, use_rotation_extension=use_rotation_extension, system=system
     )
+    out = fov.apply_to_block(gx, pp.make_rotation(rot_matrix=r_block))
+    np.testing.assert_allclose(physical_area_vector(out), r_fov @ r_block @ [1000, 0, 0], atol=1e-6)
+
+
+def test_translation_is_the_same_whether_the_block_rotation_is_kept_or_applied():
+    ge = pp.make_extended_trapezoid('x', times=[0, 3e-4, 9e-4, 1.3e-3], amplitudes=[0, 4e5, 4e5, 0], system=system)
+    adc = pp.make_adc(80, dwell=15e-6, delay=20e-6, system=system)
+    rot = pp.make_rotation(rot_matrix=rz(0.4))
+    adcs = []
+    for use_rotation_extension in (True, False):
+        fov = pp.TransformFOV(
+            translation=[0.013, -0.021, 0.037], use_rotation_extension=use_rotation_extension, system=system
+        )
+        adcs.append(by_type(fov.apply_to_block(adc, ge, rot), 'adc'))
+    assert adcs[0].freq_offset == pytest.approx(adcs[1].freq_offset)
+    assert adcs[0].phase_offset == pytest.approx(adcs[1].phase_offset)
+    np.testing.assert_allclose(np.exp(1j * adcs[0].phase_modulation), np.exp(1j * adcs[1].phase_modulation), atol=1e-9)
+
+
+def test_transform_matrix_equals_rotation_and_logical_translation():
+    r = rx(0.3) @ rz(0.4)
+    d = np.array([0.01, 0.02, -0.03])
+    m = np.eye(4)
+    m[:3, :3] = r
+    m[:3, 3] = d
+    fov = pp.TransformFOV(transform=m)
+    np.testing.assert_allclose(fov.rotation, r)
+    np.testing.assert_allclose(fov.translation, r.T @ d)
+
+
+def test_norot_without_rotation_only_translates():
+    gx = pp.make_trapezoid('x', flat_area=5000, flat_time=1e-3, system=system)
+    rf = sinc_on_flat_top(gx)
+    norot = pp.make_label(label='NOROT', type='SET', value=1)
+    out = pp.TransformFOV(translation=[0.01, 0, 0], system=system).apply_to_block(rf, gx, norot)
+    assert by_type(out, 'rf').freq_offset == pytest.approx(0.01 * gx.amplitude)
+
+
+def ramp_sampled_seq():
+    seq = pp.Sequence(system)
+    gx = pp.make_trapezoid('x', flat_area=5000, flat_time=1e-3, system=system)
+    adc = pp.make_adc(100, duration=pp.calc_duration(gx), system=system)
+    seq.add_block(gx, adc)
+    seq.add_block(gx, adc)
+    return seq, gx, adc
+
+
+def test_apply_to_seq_with_ramp_sampled_adc_matches_apply_to_block():
+    seq, gx, adc = ramp_sampled_seq()
+    seq2 = pp.TransformFOV(translation=[0.01, 0, 0], system=system).apply_to_seq(seq)
+    fov = pp.TransformFOV(translation=[0.01, 0, 0], system=system)
+    for block_index in (1, 2):
+        expected = by_type(fov.apply_to_block(adc, gx), 'adc')
+        np.testing.assert_allclose(
+            seq2.get_block(block_index).adc.phase_modulation, expected.phase_modulation, atol=1e-6
+        )
+
+
+def test_transformed_sequence_phase_modulation_survives_write_and_read(tmp_path):
+    seq, _, _ = ramp_sampled_seq()
+    seq2 = pp.TransformFOV(translation=[0.01, 0, 0], rotation=rz(0.3), system=system).apply_to_seq(seq)
+    path = tmp_path / 'transformed.seq'
+    seq2.write(str(path))
+    seq3 = pp.Sequence(system)
+    seq3.read(str(path))
+    for block_index in (1, 2):
+        np.testing.assert_allclose(
+            np.exp(1j * seq3.get_block(block_index).adc.phase_modulation),
+            np.exp(1j * seq2.get_block(block_index).adc.phase_modulation),
+            atol=1e-5,
+        )
+
+
+def test_rf_and_adc_in_the_same_block_are_both_shifted():
+    gx = pp.make_trapezoid('x', flat_area=5000, flat_time=2e-3, system=system)
+    rf = sinc_on_flat_top(gx)
+    adc = pp.make_adc(32, duration=1e-3, delay=gx.rise_time + 1e-3, system=system)
+    out = pp.TransformFOV(translation=[0.01, 0, 0], system=system).apply_to_block(rf, adc, gx)
+    assert by_type(out, 'rf').freq_offset == pytest.approx(0.01 * gx.amplitude)
+    assert by_type(out, 'adc').freq_offset == pytest.approx(0.01 * gx.amplitude)
+
+
+def test_empty_trapezoid_with_amplitude_warns_and_is_skipped():
+    gx = copy(trap('x', 1000))
+    gx.rise_time = gx.flat_time = gx.fall_time = 0
+    rf = pp.make_block_pulse(np.pi / 2, duration=1e-3, system=system)
+    with pytest.warns(UserWarning, match='empty'):
+        out = pp.TransformFOV(translation=[0.01, 0, 0], system=system).apply_to_block(rf, gx)
+    assert by_type(out, 'rf').freq_offset == 0
+
+
+@pytest.mark.parametrize(
+    'kwargs', [{'use_rotation_extension': 1, 'scale': [1, 1, 1]}, {'prior_phase_cycle': [0], 'scale': [1, 1, 1]}]
+)
+def test_constructor_invalid_type(kwargs):
+    with pytest.raises(ValueError):
+        pp.TransformFOV(**kwargs)
+
+
+def test_apply_to_seq_same_seq_appends_and_keeps_inputs():
+    seq, gx = three_block_seq()
+    amplitude = gx.amplitude
+    seq2 = pp.TransformFOV(rotation=rz(np.pi / 2), system=system).apply_to_seq(seq, same_seq=True)
+    assert seq2 is seq
+    assert len(seq.block_durations) == 6
+    assert grad_area(seq.get_block(4).gy) == pytest.approx(gx.area, abs=15)
+    assert gx.amplitude == amplitude

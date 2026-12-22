@@ -55,7 +55,7 @@ class TransformFOV:
         Whether the rotation is applied via the rotation extension (and thus by the interpreter) instead of rotating
         the gradient events immediately. If the input blocks already use the rotation extension and
         `use_rotation_extension` is False, the gradient events are rotated by the stored rotation prior to further
-        calculations.
+        calculations; if it is True, the FOV rotation is composed after the stored rotation.
     prior_phase_cycle : float, default=0
         Previously accumulated phase in cycles, e.g. for combining several `TransformFOV` instances.
     system : Opts, default=Opts()
@@ -127,12 +127,9 @@ class TransformFOV:
                 raise ValueError(
                     "Neither 'translation' nor 'rotation' can be provided in combination with 'transform'."
                 )
+            # [R d; 0 1] maps a logical position p to R @ p + d, and a logical shift t moves the FOV to R @ t
             rotation = transform[:3, :3]
-            off = transform[3, :3]  # TODO: check whether this is indeed the column
-            translation = rotation @ off  # TODO: check the direction of the rotation (or inverse)
-            # Alternative: translation column of the standard 4x4 homogeneous matrix
-            # off = transform[:3, 3]
-            # translation = rotation @ off
+            translation = rotation.T @ transform[:3, 3]
         elif rotation is None and translation is None and scale is None:
             raise ValueError('At least one transforming parameter needs to be provided.')
 
@@ -220,6 +217,17 @@ class TransformFOV:
 
         grad_raster_time = self._system.grad_raster_time
 
+        # If the block uses the rotation extension and the object is configured not to use it, the gradients are
+        # rotated now, so that all transformations act on the gradients as played
+        if not self._use_rotation_extension and rot_ext_quaternion is not None:
+            grads = rotate_3d(
+                *[g for g in grads if g is not None],
+                rotation=rot_ext_quaternion,
+                system=self._system,
+                prune_axes=False,
+            )
+            rot_ext_quaternion = None
+
         # Scale (applied first, prior to any other transformation)
         if self.scale is not None:
             for i in range(3):
@@ -247,24 +255,20 @@ class TransformFOV:
             if adc is not None and hasattr(adc, 'id'):
                 delattr(adc, 'id')
 
-            # If the block uses the rotation extension and the object is configured not to use it, the gradients
-            # are rotated now
-            if not self._use_rotation_extension and rot_ext_quaternion is not None:
+            # The RF and ADC offsets are calculated from the gradients in the logical coordinates of the FOV, which
+            # are restored below:
+            # - a rotation extension kept in the block rotates the gradients into these coordinates;
+            # - in a block with 'NOROT' the gradients are played without the FOV rotation, so they are rotated
+            #   backwards into these coordinates.
+            grads_backup = grads
+            if rot_ext_quaternion is not None:
                 grads = rotate_3d(
                     *[g for g in grads if g is not None],
                     rotation=rot_ext_quaternion,
                     system=self._system,
                     prune_axes=False,
                 )
-                rot_ext_quaternion = None
-
-            # In a block with 'NOROT' the gradients are rotated backwards, because we are normally in the local
-            # logical coordinates, which would be rotated if there were no 'NOROT' label. The gradients are restored
-            # below.
-            # WARNING: this is probably not compatible with `use_rotation_extension`.
-            grads_backup = None
-            if self._labels['NOROT']:
-                grads_backup = grads
+            if self._labels['NOROT'] and self.rotation is not None:
                 grads = rotate_3d(
                     *[g for g in grads if g is not None],
                     rotation=self.rotation.T,
@@ -356,7 +360,7 @@ class TransformFOV:
                                 + phase_cycle_vector,
                                 1,
                             )
-                            if adc.phase_modulation is None:
+                            if adc.phase_modulation is None or len(adc.phase_modulation) == 0:
                                 adc.phase_modulation = 2 * np.pi * phase_cycle_vector
                             else:
                                 adc.phase_modulation = adc.phase_modulation + 2 * np.pi * phase_cycle_vector
@@ -366,9 +370,7 @@ class TransformFOV:
                     phase_cycle_this_block + _accurate_mod_pp(f_pp, tt_extended[-1], shift), 1
                 )
 
-            # Restore the gradients rotated backwards for 'NOROT'
-            if grads_backup is not None:
-                grads = grads_backup
+            grads = grads_backup
 
             # 4 - update the phase stored for the next block
             self._prior_phase_cycle = np.mod(self._prior_phase_cycle + phase_cycle_this_block, 1)
@@ -379,10 +381,10 @@ class TransformFOV:
                 if rot_ext_quaternion is None:
                     rot_ext_quaternion = self._rotation_quaternion
                 else:
-                    # TODO: check left or right rotation
+                    # The FOV rotation is applied after the rotation of the block
                     rot_ext_quaternion = (
-                        Rotation.from_quat(rot_ext_quaternion, scalar_first=True)
-                        * Rotation.from_quat(self._rotation_quaternion, scalar_first=True)
+                        Rotation.from_quat(self._rotation_quaternion, scalar_first=True)
+                        * Rotation.from_quat(rot_ext_quaternion, scalar_first=True)
                     ).as_quat(scalar_first=True)
             else:
                 grads = rotate_3d(*[g for g in grads if g is not None], rotation=self.rotation, system=self._system)
