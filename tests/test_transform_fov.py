@@ -650,3 +650,19 @@ def test_apply_to_seq_same_seq_appends_and_keeps_inputs():
     assert len(seq.block_durations) == 6
     assert grad_area(seq.get_block(4).gy) == pytest.approx(gx.area, abs=15)
     assert gx.amplitude == amplitude
+
+
+@pytest.mark.parametrize('use_rotation_extension', [True, False])
+def test_scale_acts_before_the_block_rotation(use_rotation_extension):
+    grads = [trap(c, a, derate=True) for c, a in zip('xyz', (1000, 2000, -1500), strict=True)]
+    r_block, r_fov, s = rz(0.4), rx(0.7), np.array([0.5, 0.8, 0.7])
+    fov = pp.TransformFOV(
+        rotation=r_fov,
+        scale=s,
+        translation=[0.01, 0, 0],
+        use_rotation_extension=use_rotation_extension,
+        system=system,
+    )
+    out = fov.apply_to_block(*grads, pp.make_rotation(rot_matrix=r_block))
+    expected = r_fov @ r_block @ (s * [1000, 2000, -1500])
+    np.testing.assert_allclose(physical_area_vector(out), expected, rtol=1e-6, atol=1e-6)

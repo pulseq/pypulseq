@@ -217,8 +217,14 @@ class TransformFOV:
 
         grad_raster_time = self._system.grad_raster_time
 
+        # Scale (applied first, prior to any other transformation)
+        if self.scale is not None:
+            for i in range(3):
+                if grads[i] is not None:
+                    grads[i] = scale_grad(grad=grads[i], scale=self.scale[i], system=self._system)
+
         # If the block uses the rotation extension and the object is configured not to use it, the gradients are
-        # rotated now, so that all transformations act on the gradients as played
+        # rotated now, after the scaling and before the translation and the FOV rotation
         if not self._use_rotation_extension and rot_ext_quaternion is not None:
             grads = rotate_3d(
                 *[g for g in grads if g is not None],
@@ -227,12 +233,6 @@ class TransformFOV:
                 prune_axes=False,
             )
             rot_ext_quaternion = None
-
-        # Scale (applied first, prior to any other transformation)
-        if self.scale is not None:
-            for i in range(3):
-                if grads[i] is not None:
-                    grads[i] = scale_grad(grad=grads[i], scale=self.scale[i], system=self._system)
 
         # Translation
         if self.translation is not None:
