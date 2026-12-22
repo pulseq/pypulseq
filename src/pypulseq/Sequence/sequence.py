@@ -3,7 +3,7 @@ import numbers
 from collections import OrderedDict
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, overload
 from warnings import warn
 
 try:
@@ -42,6 +42,9 @@ from pypulseq.utils.seq_sound import seq_sound
 from pypulseq.utils.tracing import format_trace, trace, trace_enabled
 
 major, minor, revision = __version__.split('.')[:3]
+
+_KSpaceTuple = tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]
+_KSpaceDict = dict[str, np.ndarray | list[float]]
 
 
 class Sequence:
@@ -338,12 +341,45 @@ class Sequence:
         """
         return calc_moments_btensor(self, calc_b, calc_m1, calc_m2, calc_m3, n_dummy)
 
+    @overload
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        output_as_dict: Literal[False] = False,
+    ) -> _KSpaceTuple: ...
+
+    @overload
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray,
+        gradient_offset: float | list[float] | np.ndarray,
+        output_as_dict: Literal[True],
+    ) -> _KSpaceDict: ...
+
+    @overload
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        *,
+        output_as_dict: Literal[True],
+    ) -> _KSpaceDict: ...
+
+    @overload
     def calculate_kspace(
         self,
         trajectory_delay: float | list[float] | np.ndarray = 0.0,
         gradient_offset: float | list[float] | np.ndarray = 0.0,
         output_as_dict: bool = False,
-    ) -> tuple[np.ndarray, np.ndarray, list[float], list[float], np.ndarray]:
+    ) -> _KSpaceTuple | _KSpaceDict: ...
+
+    def calculate_kspace(
+        self,
+        trajectory_delay: float | list[float] | np.ndarray = 0.0,
+        gradient_offset: float | list[float] | np.ndarray = 0.0,
+        output_as_dict: bool = False,
+    ) -> _KSpaceTuple | _KSpaceDict:
         """
         Calculates the k-space trajectory of the entire pulse sequence.
 
@@ -629,13 +665,13 @@ class Sequence:
 
         return is_ok, error_report
 
-    def duration(self) -> tuple[int, int, np.ndarray]:
+    def duration(self) -> tuple[float, int, np.ndarray]:
         """
         Returns the total duration of this sequence, and the total count of blocks and events.
 
         Returns
         -------
-        duration : int
+        duration : float
             Duration of this sequence in seconds (s).
         num_blocks : int
             Number of blocks in this sequence.
@@ -730,7 +766,7 @@ class Sequence:
 
     import numpy as np
 
-    def find_block_by_time(self, t: float) -> int:
+    def find_block_by_time(self, t: float) -> int | None:
         """
         Find the index of the block containing time `t`.
 
@@ -899,7 +935,7 @@ class Sequence:
         trajectory_delay: float | list[float] | np.ndarray = 0,
         gradient_offset: float | list[float] | np.ndarray = 0,
         time_range: list[float] | None = None,
-    ) -> list[PPoly]:
+    ) -> list[PPoly | None]:
         """
         Get all gradient waveforms of the sequence in a piecewise-polynomial
         format (scipy PPoly). Gradient values can be accessed easily at one or
@@ -922,9 +958,8 @@ class Sequence:
 
         Returns
         -------
-        gw_pp : List[PPoly]
-            List of gradient waveforms for each of the gradient channels,
-            expressed as scipy PPoly objects.
+        gw_pp : list[PPoly | None]
+            Waveforms as scipy PPoly objects, or None for channels with no waveform and no gradient offset.
         """
         if np.any(np.abs(trajectory_delay) > 100e-6):
             raise Warning(f'Trajectory delay of {trajectory_delay * 1e6} us is suspiciously high')
@@ -1281,10 +1316,10 @@ class Sequence:
         # Initialize next free block ID
         self.next_free_block_ID = (max(self.block_events) + 1) if self.block_events else 1
 
-    def register_adc_event(self, event: EventLibrary) -> int:
+    def register_adc_event(self, event: SimpleNamespace) -> tuple[int, int]:
         return block.register_adc_event(self, event)
 
-    def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, int]:
+    def register_grad_event(self, event: SimpleNamespace) -> int | tuple[int, list[int]]:
         return block.register_grad_event(self, event)
 
     def register_label_event(self, event: SimpleNamespace) -> int:
@@ -1439,7 +1474,7 @@ class Sequence:
 
     def rf_times(
         self, time_range: list[float] | None = None
-    ) -> tuple[list[float], np.ndarray, list[float], np.ndarray, np.ndarray]:
+    ) -> tuple[list[float], np.ndarray, list[float], np.ndarray]:
         """
         Return time points of excitations and refocusings.
 
@@ -1452,7 +1487,7 @@ class Sequence:
         t_refocusing : List[float]
             Contains time moments of the refocusing RF pulses
         fp_refocusing : np.ndarray
-            Contains frequency and phase offsets of the excitation RF pulses
+            Contains frequency and phase offsets of the refocusing RF pulses
         """
         # Collect RF timing data
         t_excitation = []
@@ -1730,11 +1765,10 @@ class Sequence:
         """
         return ext_test_report_data(self)
 
-    def waveforms(self, append_RF: bool = False, time_range: list[float] | None = None) -> tuple[np.ndarray]:  # noqa: N803
+    def waveforms(self, append_RF: bool = False, time_range: list[float] | None = None) -> list[np.ndarray]:  # noqa: N803
         """
-        Decompress the entire gradient waveform. Returns gradient waveforms as a tuple of `np.ndarray` of
-        `gradient_axes` (typically 3) dimensions. Each `np.ndarray` contains timepoints and the corresponding
-        gradient amplitude values.
+        Decompress the entire gradient waveform. Each array contains timepoints and the corresponding amplitudes
+        for one channel.
 
         Parameters
         ----------
@@ -1743,7 +1777,8 @@ class Sequence:
 
         Returns
         -------
-        wave_data : np.ndarray
+        wave_data : list[np.ndarray]
+            Waveforms for the X, Y, and Z gradient channels, followed by RF when requested.
         """
         grad_channels = ['gx', 'gy', 'gz']
 
@@ -1974,12 +2009,9 @@ class Sequence:
         self,
         append_RF: bool = False,  # noqa: N803
         time_range: list[float] | None = None,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[list[np.ndarray], np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
-        Decompress the entire gradient waveform. Returns gradient waveforms as a tuple of `np.ndarray` of
-        `gradient_axes` (typically 3) dimensions. Each `np.ndarray` contains timepoints and the corresponding
-        gradient amplitude values. Additional return values are time points of excitations, refocusings and ADC
-        sampling points.
+        Return the decompressed waveforms and timing data for excitations, refocusings and ADC sampling points.
 
         Parameters
         ----------
@@ -1988,7 +2020,8 @@ class Sequence:
 
         Returns
         -------
-        wave_data : np.ndarray
+        wave_data : list[np.ndarray]
+            Waveforms for the X, Y, and Z gradient channels, followed by RF when requested.
         tfp_excitation : np.ndarray
             Contains time moments, frequency and phase offsets of the excitation RF pulses (similar for `
             tfp_refocusing`).
