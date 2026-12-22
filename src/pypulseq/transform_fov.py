@@ -46,11 +46,13 @@ class TransformFOV:
     scale : numpy.ndarray, optional
         Gradient scaling vector [x, y, z] in the original (non-rotated) logical Pulseq coordinates. The FOV size is
         *divided* by the provided values. A scaling of 0 on one or several axes sets the gradients on these axes to 0.
+        The scaling acts on the gradient events as defined, i.e. before a rotation extension already present in a
+        block: the played gradient is `Rf @ Rb @ S @ g` for a FOV rotation `Rf` and a block rotation `Rb`.
     transform : numpy.ndarray, optional
-        4x4 homogeneous transform matrix, used as an alternative to a combination of `rotation` and `translation`.
-        If `transform` is specified, neither `translation` nor `rotation` can be provided, but `scale` can. In contrast
-        to `translation`, the translation part of `transform` is in the world/lab (i.e. new, rotated) coordinates, in
-        accordance with the standard homogeneous transform definition.
+        4x4 homogeneous transform matrix `[[R, d], [0, 0, 0, 1]]`, used as an alternative to a combination of
+        `rotation` and `translation`: `R` is a rotation matrix and `d` the translation in meters (m) in the world/lab
+        coordinates, so that `rotation = R` and `translation = R.T @ d`. If `transform` is specified, neither
+        `translation` nor `rotation` can be provided, but `scale` can.
     use_rotation_extension : bool, default=False
         Whether the rotation is applied via the rotation extension (and thus by the interpreter) instead of rotating
         the gradient events immediately. If the input blocks already use the rotation extension and
@@ -74,6 +76,7 @@ class TransformFOV:
     ------
     ValueError
         If `transform` is combined with `rotation` or `translation`.
+        If the upper-left 3x3 block of `transform` is not a rotation matrix, or its last row is not [0, 0, 0, 1].
         If none of `rotation`, `translation`, `scale` or `transform` is provided.
         If any of the parameters has an invalid shape or type.
 
@@ -129,6 +132,10 @@ class TransformFOV:
                 )
             # [R d; 0 1] maps a logical position p to R @ p + d, and a logical shift t moves the FOV to R @ t
             rotation = transform[:3, :3]
+            if not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-6) or np.linalg.det(rotation) <= 0:
+                raise ValueError('The upper-left 3x3 block of transform must be a rotation matrix.')
+            if not np.allclose(transform[3], [0, 0, 0, 1]):
+                raise ValueError('The last row of transform must be [0, 0, 0, 1].')
             translation = rotation.T @ transform[:3, 3]
         elif rotation is None and translation is None and scale is None:
             raise ValueError('At least one transforming parameter needs to be provided.')
@@ -219,6 +226,12 @@ class TransformFOV:
 
         # Scale (applied first, prior to any other transformation)
         if self.scale is not None:
+            if rot_ext_quaternion is not None and not np.all(self.scale == self.scale[0]):
+                warn(
+                    'Non-uniform scale applied to a block with a rotation extension: the scaling acts on the axes of '
+                    'the block before its rotation, not on the FOV axes.',
+                    stacklevel=2,
+                )
             for i in range(3):
                 if grads[i] is not None:
                     grads[i] = scale_grad(grad=grads[i], scale=self.scale[i], system=self._system)
