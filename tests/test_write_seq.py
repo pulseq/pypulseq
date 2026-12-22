@@ -46,3 +46,20 @@ def test_write_definitions_numpy_scalars(tmp_path, definition_value, expected_su
     seq.write(file_name, v141_compat=v141_compat)
 
     assert expected_substring in file_name.read_text()
+
+
+def test_adc_phase_modulation_shape_is_remapped_when_duplicate_shapes_are_removed(tmp_path):
+    # The second RF magnitude differs from the first below the shape precision, so writing merges the two shapes
+    # and renumbers the shapes after them, including the ADC phase modulation
+    n = 50
+    signal = np.sinc(np.linspace(-2, 2, n))
+    phase_modulation = np.linspace(0, 1, n)
+    seq = pp.Sequence()
+    seq.add_block(pp.make_arbitrary_rf(signal, np.pi / 2, dwell=1e-5))
+    seq.add_block(pp.make_arbitrary_rf(signal * (1 + 1e-12), np.pi / 2, dwell=1e-5))
+    seq.add_block(pp.make_adc(n, dwell=1e-5, phase_modulation=phase_modulation))
+    path = tmp_path / 'phase_modulation.seq'
+    seq.write(str(path))
+    seq2 = pp.Sequence()
+    seq2.read(str(path))
+    np.testing.assert_allclose(seq2.get_block(3).adc.phase_modulation, phase_modulation, atol=1e-6)
