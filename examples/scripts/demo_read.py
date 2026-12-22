@@ -4,17 +4,15 @@ from matplotlib import pyplot as plt
 import pypulseq as pp
 
 """
-Read a sequence into MATLAB. The `Sequence` class provides an implementation of the _open file format_ for MR sequences
+Read a sequence into Python. The `Sequence` class provides an implementation of the _open file format_ for MR sequences
 described here: http://pulseq.github.io/specification.pdf. This example demonstrates parsing an MRI sequence stored in
 this format, accessing sequence parameters and visualizing the sequence.
 """
 
-# Read a sequence file - a sequence can be loaded from the open MR file format using the `read` method.
 seq_name = 'epi_rs.seq'
 
-system = pp.Opts(B0=2.89)  # Need system here if we want 'detectRFuse' to detect fat-sat pulses
-seq = pp.Sequence(system)
-seq.read(seq_name, detect_rf_use=True)
+system = pp.Opts(B0=2.89)  # Field strength used to identify fat-sat pulses when inferring RF use.
+seq = pp.Sequence.from_file(seq_name, system=system, detect_rf_use=True)
 
 # Sanity check to see if the reading and writing are consistent
 seq.write('read_test.seq')
