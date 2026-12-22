@@ -60,6 +60,59 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+  # TEMPORARY: copy of the comment steps of report_docs.yml to test them before report_docs.yml is on master.
+  # Remove this job before merging.
+  temporary_docs_report:
+    name: Docs report PR (temporary)
+    needs: build
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR_TARGET_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Get documentation artifact URL
+        id: artifact
+        run: |
+          ARTIFACT_ID=$(gh api "repos/${PR_TARGET_REPO}/actions/runs/${RUN_ID}/artifacts" \
+              --jq '.artifacts[] | select(.name == "Documentation") | .id')
+          if [ -n "${ARTIFACT_ID}" ]; then
+            echo "url=https://github.com/${PR_TARGET_REPO}/actions/runs/${RUN_ID}/artifacts/${ARTIFACT_ID}" \
+                >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Post link to documentation artifact
+        if: steps.artifact.outputs.url != ''
+        uses: edumserrano/find-create-or-update-comment@v3
+        with:
+          issue-number: ${{ github.event.pull_request.number }}
+          body-includes: "<!-- Documentation build: docs_report -->"
+          comment-author: "github-actions[bot]"
+          body: |
+            <!-- Documentation build: docs_report -->
+            ### :books: Documentation
+
+            :file_folder: [Download as zip](${{ steps.artifact.outputs.url }}), unzip and open `index.html`
+          edit-mode: replace
+
+      - name: Post Failure Comment if documentation build failed
+        if: steps.artifact.outputs.url == ''
+        uses: edumserrano/find-create-or-update-comment@v3
+        with:
+          issue-number: ${{ github.event.pull_request.number }}
+          body-includes: "<!-- Documentation build: docs_report -->"
+          comment-author: "github-actions[bot]"
+          body: |
+            <!-- Documentation build: docs_report -->
+            ### :x: Documentation build failed
+
+            Check the Docs Workflow
+          edit-mode: replace
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
