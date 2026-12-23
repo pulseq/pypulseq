@@ -418,6 +418,28 @@ def test_calculate_kspace_numpy_scalar_args():
             assert a == b
 
 
+@pytest.mark.parametrize('path_type', [str, Path])
+def test_from_file_matches_read(tmp_path, path_type):
+    original = pp.Sequence()
+    original.set_definition('Name', 'from_file_test')
+    original.add_block(pp.make_trapezoid('x', area=1000))
+    original.add_block(pp.make_delay(1e-3))
+    path = tmp_path / 'test.seq'
+    original.write(str(path))
+
+    system = pp.Opts(B0=2.89)
+    expected = pp.Sequence(system=system, use_block_cache=False)
+    expected.read(str(path), remove_duplicates=False)
+    actual = pp.Sequence.from_file(path_type(path), system=system, use_block_cache=False, remove_duplicates=False)
+
+    assert actual.system is system
+    assert not actual.use_block_cache
+    assert actual.definitions == expected.definitions
+    assert list(actual.block_events) == list(expected.block_events)
+    for block_index in expected.block_events:
+        assert actual.get_block(block_index) == Approx(expected.get_block(block_index))
+
+
 # Main Sequence test class
 # Note that pytest creates a new instance of the TestSequence class for each
 # test. To prevent calling seq_func() over and over, we assign it as a class

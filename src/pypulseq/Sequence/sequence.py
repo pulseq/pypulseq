@@ -2,6 +2,7 @@ import math
 import numbers
 from collections import OrderedDict
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 from warnings import warn
@@ -1259,6 +1260,21 @@ class Sequence:
             show_guides,
             rf_plot=rf_plot,
         )
+
+    @classmethod
+    def from_file(
+        cls,
+        path: str | Path,
+        *,
+        system: Opts | None = None,
+        use_block_cache: bool = True,
+        detect_rf_use: bool = False,
+        remove_duplicates: bool = True,
+    ) -> Self:
+        """Create a sequence from a `.seq` file using the given constructor and reader options."""
+        seq = cls(system=system, use_block_cache=use_block_cache)
+        seq.read(str(path), detect_rf_use=detect_rf_use, remove_duplicates=remove_duplicates)
+        return seq
 
     def read(self, file_path: str, detect_rf_use: bool = False, remove_duplicates: bool = True) -> None:
         """
