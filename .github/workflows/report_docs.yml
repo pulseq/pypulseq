@@ -1,0 +1,81 @@
+name: Report Docs
+
+on:
+  workflow_run:
+    workflows:
+      - Docs
+    types:
+      - completed
+
+jobs:
+  docs_report:
+    name: Docs report PR
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.conclusion != 'cancelled' &&
+          github.event.workflow_run.conclusion != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # Required for listing artifacts
+      pull-requests: write # Required for posting PR comments
+    env:
+      # Token required for GH CLI:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Best practice for scripts is to reference via ENV at runtime.
+      PR_TARGET_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Get PR number
+        id: pr-context
+        env:
+          # If the PR is from a fork, prefix it with `<owner-login>:`
+          PR_BRANCH: |-
+            ${{
+              (github.event.workflow_run.head_repository.owner.login != github.event.workflow_run.repository.owner.login)
+                && format('{0}:{1}', github.event.workflow_run.head_repository.owner.login, github.event.workflow_run.head_branch)
+                || github.event.workflow_run.head_branch
+            }}
+        # Query the PR number by repo + branch, then assign to step output:
+        run: |
+          gh pr view --repo "${PR_TARGET_REPO}" "${PR_BRANCH}" \
+              --json 'number' --jq '"number=\(.number)"' \
+              >> "${GITHUB_OUTPUT}"
+
+      - name: Get documentation artifact URL
+        id: artifact
+        # the output is empty if the docs build failed and no artifact was uploaded
+        run: |
+          ARTIFACT_ID=$(gh api "repos/${PR_TARGET_REPO}/actions/runs/${RUN_ID}/artifacts" \
+              --jq '.artifacts[] | select(.name == "Documentation") | .id')
+          if [ -n "${ARTIFACT_ID}" ]; then
+            echo "url=https://github.com/${PR_TARGET_REPO}/actions/runs/${RUN_ID}/artifacts/${ARTIFACT_ID}" \
+                >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Post link to documentation artifact
+        if: steps.artifact.outputs.url != ''
+        uses: edumserrano/find-create-or-update-comment@v3
+        with:
+          issue-number: ${{ steps.pr-context.outputs.number }}
+          body-includes: "<!-- Documentation build: ${{ github.job }} -->"
+          comment-author: "github-actions[bot]"
+          body: |
+            <!-- Documentation build: ${{ github.job }} -->
+            ### :books: Documentation
+
+            :file_folder: [Download as zip](${{ steps.artifact.outputs.url }}), unzip and open `index.html`
+          edit-mode: replace
+
+      - name: Post Failure Comment if documentation build failed
+        if: steps.artifact.outputs.url == ''
+        uses: edumserrano/find-create-or-update-comment@v3
+        with:
+          issue-number: ${{ steps.pr-context.outputs.number }}
+          body-includes: "<!-- Documentation build: ${{ github.job }} -->"
+          comment-author: "github-actions[bot]"
+          body: |
+            <!-- Documentation build: ${{ github.job }} -->
+            ### :x: Documentation build failed
+
+            Check the Docs Workflow
+          edit-mode: replace
