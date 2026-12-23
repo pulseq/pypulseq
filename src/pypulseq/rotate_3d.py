@@ -54,7 +54,8 @@ def rotate_3d(
     *args: SimpleNamespace,
     rotation: np.ndarray | list | tuple | float | Rotation,
     system: Opts | None = None,
-) -> list[SimpleNamespace]:
+    prune_axes: bool = True,
+) -> list[SimpleNamespace | None]:
     """
     Rotates the corresponding gradient(s) by the provided 3D rotation. Non-gradient events are not affected.
 
@@ -81,11 +82,16 @@ def rotate_3d(
         angle phi in radians or a scipy `Rotation` object.
     system : Opts, default=Opts()
         System limits, used when adding gradient components on the same axis.
+    prune_axes : bool, default=True
+        Whether to drop the output axes that receive no gradient or only a negligible one. If False, the output
+        always ends with exactly three entries [gx, gy, gz], with None for an axis that receives no gradient, so the
+        rotated gradients can be indexed by axis.
 
     Returns
     -------
-    rotated_grads : list[SimpleNamespace]
-        Non-gradient events followed by the rotated gradient(s). Can be passed directly to `Sequence.add_block()`.
+    rotated_grads : list[SimpleNamespace | None]
+        Non-gradient events followed by the rotated gradient(s). Can be passed to `Sequence.add_block()` as
+        `seq.add_block(*rotated_grads)`.
 
     Raises
     ------
@@ -136,13 +142,16 @@ def rotate_3d(
             components.append(g)
 
         if len(components) == 0:
+            if not prune_axes:
+                rotated_grads.append(None)
             continue
         g = components[0] if len(components) == 1 else add_gradients(grads=components, system=system)
-        if _get_grad_abs_mag(g) >= thresh:
+        if not prune_axes or _get_grad_abs_mag(g) >= thresh:
             rotated_grads.append(g)
 
     if trace_enabled():
         for grad in rotated_grads:
-            grad.trace = trace()
+            if grad is not None:
+                grad.trace = trace()
 
     return [*bypass, *rotated_grads]

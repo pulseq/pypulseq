@@ -235,3 +235,17 @@ def test_sequence_roundtrip(tmp_path):
         assert set(a) == set(b)
         for channel in a:
             assert a[channel].area == pytest.approx(b[channel].area, rel=1e-4)
+
+
+def test_prune_axes_false_keeps_one_slot_per_axis():
+    out = rotate_3d(gx_trap, rotation=rot_mat('z', np.pi / 2), prune_axes=False)
+    assert len(out) == 3
+    assert out[0] is None and out[2] is None
+    assert out[1].channel == 'y'
+    assert out[1].area == pytest.approx(gx_trap.area)
+
+
+def test_prune_axes_false_keeps_bypass_events_first():
+    out = rotate_3d(rf, gx_trap, rotation=np.eye(3), prune_axes=False)
+    assert out[0] is rf
+    assert [g.channel if g is not None else None for g in out[1:]] == ['x', None, None]

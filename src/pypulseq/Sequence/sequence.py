@@ -1348,6 +1348,14 @@ class Sequence:
             if data != new_data:
                 seq_copy.rf_library.update(rf_id, None, new_data)
 
+        # Remap phase modulation shape IDs of ADC events (shape ID 0 means no phase modulation)
+        for adc_id in seq_copy.adc_library.data:
+            data = seq_copy.adc_library.data[adc_id]
+            if data[7] > 0:
+                new_data = (*data[0:7], mapping[data[7]], *data[8:])
+                if data != new_data:
+                    seq_copy.adc_library.update(adc_id, None, new_data)
+
         # Filter duplicates in gradient library
         seq_copy.grad_library, mapping = seq_copy.grad_library.remove_duplicates((6, -6, -6, -6, -6, -6))
 
