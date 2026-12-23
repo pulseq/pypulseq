@@ -663,16 +663,9 @@ def test_scale_acts_before_the_block_rotation(use_rotation_extension):
         use_rotation_extension=use_rotation_extension,
         system=system,
     )
-    with pytest.warns(UserWarning, match='Non-uniform scale'):
-        out = fov.apply_to_block(*grads, pp.make_rotation(rot_matrix=r_block))
+    out = fov.apply_to_block(*grads, pp.make_rotation(rot_matrix=r_block))
     expected = r_fov @ r_block @ (s * [1000, 2000, -1500])
     np.testing.assert_allclose(physical_area_vector(out), expected, rtol=1e-6, atol=1e-6)
-
-
-def test_uniform_scale_with_block_rotation_does_not_warn(recwarn):
-    fov = pp.TransformFOV(scale=[0.5, 0.5, 0.5], system=system)
-    fov.apply_to_block(trap('x', 1000), pp.make_rotation(rot_matrix=rz(0.4)))
-    assert not [w for w in recwarn if 'Non-uniform' in str(w.message)]
 
 
 @pytest.mark.parametrize('block', ['scaled', 'reflection', 'last_row'])

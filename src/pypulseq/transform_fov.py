@@ -226,12 +226,6 @@ class TransformFOV:
 
         # Scale (applied first, prior to any other transformation)
         if self.scale is not None:
-            if rot_ext_quaternion is not None and not np.all(self.scale == self.scale[0]):
-                warn(
-                    'Non-uniform scale applied to a block with a rotation extension: the scaling acts on the axes of '
-                    'the block before its rotation, not on the FOV axes.',
-                    stacklevel=2,
-                )
             for i in range(3):
                 if grads[i] is not None:
                     grads[i] = scale_grad(grad=grads[i], scale=self.scale[i], system=self._system)
