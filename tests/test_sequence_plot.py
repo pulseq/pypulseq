@@ -143,3 +143,21 @@ def test_plot_numpy_scalar_time_range():
     seq.plot(time_range=(np.int64(0), np.int64(1)), show_blocks=False, plot_now=False)
 
     plt.close('all')
+
+
+def test_plot_rf_shim_draws_each_channel_scaled_by_its_shim_weight():
+    """A shimmed RF pulse is drawn once per transmit channel, scaled by that channel's complex weight."""
+    plt.close('all')
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=math.pi / 2, duration=1e-3)
+    shim_vector = np.array([1.0, 0.5 * np.exp(1j * np.pi / 3), 0.25 * np.exp(-1j * np.pi / 2)])
+    seq.add_block(rf, pp.make_rf_shim(shim_vector))
+
+    sp = seq.plot(plot_now=False)
+    magnitude = sp.ax1[1].get_lines()[0].get_ydata()
+
+    peak = np.max(np.abs(rf.signal))
+    segments = np.split(np.asarray(magnitude), len(shim_vector))
+    np.testing.assert_allclose([np.nanmax(s) for s in segments], np.abs(shim_vector) * peak)
+
+    plt.close('all')
