@@ -1,3 +1,5 @@
+from warnings import warn
+
 from pypulseq.convert import convert
 
 
@@ -138,6 +140,17 @@ class Opts:
 
     def set_as_default(self):
         Opts.default = self
+        Opts._default_is_explicit = True
+
+    @staticmethod
+    def _warn_if_default_system():
+        if not Opts._default_is_explicit:
+            warn(
+                'This function is using the factory default system (Opts.default). '
+                'Pass an Opts instance as system or call Opts.set_as_default() to configure system limits.',
+                UserWarning,
+                stacklevel=3,
+            )
 
     @classmethod
     def reset_default(cls):
@@ -156,6 +169,7 @@ class Opts:
             gamma=42576000,
             B0=1.5,
         )
+        cls._default_is_explicit = False
 
     def __str__(self) -> str:
         """

@@ -95,6 +95,7 @@ def rotate_3d(
         If a gradient has an invalid channel.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     rot_mat = _rotation_to_matrix(rotation)

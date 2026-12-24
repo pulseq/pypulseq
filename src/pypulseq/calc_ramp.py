@@ -44,6 +44,7 @@ def calc_ramp(
         Boolean flag indicating if `k0` and `k_end` were successfully joined.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if max_grad is None:

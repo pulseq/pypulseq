@@ -127,6 +127,7 @@ def make_trapezoid(
         If an input set that might be valid but not implemented is passed.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['x', 'y', 'z']:

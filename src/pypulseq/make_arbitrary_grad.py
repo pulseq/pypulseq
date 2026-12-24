@@ -71,6 +71,7 @@ def make_arbitrary_grad(
         If gradient amplitude is violated.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['x', 'y', 'z']:

@@ -43,6 +43,7 @@ def make_trigger(
         If `duration` or `delay` is negative or not finite.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['physio1', 'physio2']:

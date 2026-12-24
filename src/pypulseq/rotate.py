@@ -36,6 +36,7 @@ def rotate(*args: SimpleNamespace, angle: float, axis: str, system: Opts | None 
         Rotated gradient(s).
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     axes = ['x', 'y', 'z']

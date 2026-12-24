@@ -43,6 +43,7 @@ def split_gradient(
          If non-gradient event is passed.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     grad_raster_time = system.grad_raster_time

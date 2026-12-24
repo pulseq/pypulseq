@@ -67,6 +67,7 @@ def make_extended_trapezoid_area(
         If no solution was found that satisfies the constraints and the desired area (and duration, if given).
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['x', 'y', 'z']:

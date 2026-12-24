@@ -123,6 +123,7 @@ def sigpy_n_seq(
         If `return_gz=True` and `slice_thickness` was not provided.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if pulse_cfg is None:
@@ -263,6 +264,7 @@ def make_slr(
         Unscaled RF waveform as returned by sigpy.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if pulse_cfg is None:
@@ -341,6 +343,7 @@ def make_sms(
         Unscaled multibanded RF waveform as returned by sigpy.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if pulse_cfg is None:

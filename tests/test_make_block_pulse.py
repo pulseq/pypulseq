@@ -37,7 +37,7 @@ def test_negative_delay_error():
 
 def test_default_duration_warning():
     with pytest.warns(UserWarning, match=r'Using default 4 ms duration for block pulse.'):
-        make_block_pulse(flip_angle=np.pi)
+        make_block_pulse(flip_angle=np.pi, system=Opts.default)
 
 
 def test_generation_methods():
@@ -49,8 +49,8 @@ def test_generation_methods():
         - bandwidth + time_bw_product
     """
     # Capture expected warning for default case
-    with pytest.warns(UserWarning):
-        case1 = make_block_pulse(flip_angle=np.pi)
+    with pytest.warns(UserWarning, match=r'Using default 4 ms duration for block pulse.'):
+        case1 = make_block_pulse(flip_angle=np.pi, system=Opts.default)
 
     assert isinstance(case1, SimpleNamespace)
     assert case1.shape_dur == 4e-3

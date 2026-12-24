@@ -129,6 +129,7 @@ Ser = "Ser"             # required for J. Magn. Reson. Ser. A.
 testpaths = ["tests"]
 filterwarnings = [
   "error",
+  'ignore:^This function is using the factory default system \(Opts\.default\)\. Pass an Opts instance as system or call Opts\.set_as_default\(\) to configure system limits\.$:UserWarning',
   # Suppress error in debugpy due to mpl deprecation to debug tests.
   "ignore::matplotlib._api.deprecation.MatplotlibDeprecationWarning:pydev",
 ]

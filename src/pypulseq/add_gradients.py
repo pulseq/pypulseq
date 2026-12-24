@@ -40,6 +40,7 @@ def add_gradients(
         Superimposition of gradient events from `grads`.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if max_grad <= 0:

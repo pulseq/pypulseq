@@ -100,6 +100,7 @@ def make_gauss_pulse(
         If `return_gz=True` and `slice_thickness` was not passed.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     valid_pulse_uses = get_supported_rf_uses()

@@ -125,6 +125,7 @@ def make_adiabatic_pulse(
        Broadband Spin Inversion'. J. Magn. Reson. Ser. A., 117:246-256.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if return_gz and (not np.isfinite(slice_thickness) or slice_thickness <= 0):

@@ -63,6 +63,7 @@ def make_adc(
         If `phase_modulation` does not have `num_samples` elements.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if not isinstance(num_samples, numbers.Integral) or isinstance(num_samples, bool) or num_samples <= 0:
@@ -162,6 +163,7 @@ def calc_adc_segments(
         raise ValueError(f"'mode' must be 'shorten' or 'lengthen' but is {mode}")
 
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     # Check if single adc is sufficient

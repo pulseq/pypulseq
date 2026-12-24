@@ -38,6 +38,7 @@ def make_digital_output_pulse(
         If `duration` or `delay` is negative or not finite.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['osc0', 'osc1', 'ext1']:
