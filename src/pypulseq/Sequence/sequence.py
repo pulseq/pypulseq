@@ -59,6 +59,7 @@ class Sequence:
 
     def __init__(self, system: Opts | None = None, use_block_cache: bool = True):
         if system is None:
+            Opts._warn_if_default_system()
             system = Opts()
 
         # =========

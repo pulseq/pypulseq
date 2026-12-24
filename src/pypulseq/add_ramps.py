@@ -48,6 +48,7 @@ def add_ramps(
         If gradient ramps fail to be calculated
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if not isinstance(k, (list, np.ndarray, tuple)):

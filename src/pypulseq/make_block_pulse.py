@@ -71,6 +71,7 @@ def make_block_pulse(
 
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     valid_pulse_uses = get_supported_rf_uses()

@@ -76,6 +76,7 @@ def make_extended_trapezoid(
         times = np.zeros(1)
 
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     if channel not in ['x', 'y', 'z']:

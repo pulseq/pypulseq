@@ -45,6 +45,7 @@ def split_gradient_at(
         If non-gradient event is passed.
     """
     if system is None:
+        Opts._warn_if_default_system()
         system = Opts.default
 
     # copy() to emulate pass-by-value; otherwise passed grad is modified
