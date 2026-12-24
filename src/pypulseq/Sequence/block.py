@@ -8,7 +8,6 @@ import numpy as np
 from pypulseq.block_to_events import block_to_events
 from pypulseq.compress_shape import compress_shape
 from pypulseq.decompress_shape import decompress_shape
-from pypulseq.event_lib import EventLibrary
 from pypulseq.opts import Opts
 from pypulseq.rotate_3d import rotate_3d
 from pypulseq.Sequence.ext_grad_check import ext_grad_check
@@ -611,7 +610,7 @@ def get_block_gradients(block: SimpleNamespace, system: Opts) -> list[SimpleName
     return grads
 
 
-def register_adc_event(self, event: EventLibrary) -> tuple[int, int]:
+def register_adc_event(self, event: SimpleNamespace) -> tuple[int, int]:
     """
 
     Parameters
