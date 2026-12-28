@@ -1200,6 +1200,7 @@ class Sequence:
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
+        show_rf_shim: bool = False,
     ) -> SeqPlot:
         """
         Plot `Sequence`.
@@ -1238,6 +1239,12 @@ class Sequence:
             If 'auto', plots magnitude for all RF events except those that are purely real or imaginary, which are plotted as such.
             If 'abs', plots magnitude for all RF events.
             If 'real' or 'imag', plots the respective component for all RF events.
+        show_rf_shim : bool, default=False
+            If True, create two additional figures for parallel transmit (pTx) sequences with the RF waveform and the
+            RF phase of each transmit channel, i.e. the RF pulse scaled by the complex channel weight from the RF shim
+            extension of each block. RF pulses without RF shim extension are shown with unit weight on all channels.
+            The figures are available as `fig3`/`ax3` (waveform, plotted according to `rf_plot`) and `fig4`/`ax4`
+            (phase) of the returned `SeqPlot`.
 
         Returns
         -------
@@ -1258,6 +1265,7 @@ class Sequence:
             stacked,
             show_guides,
             rf_plot=rf_plot,
+            show_rf_shim=show_rf_shim,
         )
 
     def read(self, file_path: str, detect_rf_use: bool = False, remove_duplicates: bool = True) -> None:

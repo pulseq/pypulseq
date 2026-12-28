@@ -68,6 +68,13 @@ class SeqPlot:
         If 'auto', plots magnitude for all RF events except those that are purely real or imaginary, which are plotted as such.
         If 'abs', plots magnitude for all RF events.
         If 'real' or 'imag', plots the respective component for all RF events.
+    show_rf_shim : bool, default=False
+        If True, create two additional figures for parallel transmit (pTx) sequences with one row per transmit
+        channel: the RF waveform (`fig3`, plotted according to `rf_plot`) and the RF phase (`fig4`) of each channel,
+        i.e. the RF pulse scaled by the complex channel weight from the RF shim extension of the block
+        (`block.rf_shim.shim_vector`). RF pulses in blocks without an RF shim extension are shown with unit weight on
+        all channels. If none of the blocks of the sequence contains an RF shim extension, a message is printed and
+        no additional figures are created.
 
     Attributes
     ----------
@@ -79,6 +86,14 @@ class SeqPlot:
         Tuple of axes for fig1: (sp11, sp12, sp13) if not stacked, or (sp11, sp12, sp13, sp21, sp22, sp23) if stacked.
     ax2 : tuple of matplotlib.axes.Axes
         Tuple of axes for fig2: (sp21, sp22, sp23) if not stacked, or same as ax1 if stacked.
+    fig3 : matplotlib.figure.Figure or None
+        Figure with the RF waveform per transmit channel (only if `show_rf_shim` is True, else None).
+    ax3 : tuple of matplotlib.axes.Axes
+        One axes per transmit channel for fig3 (empty tuple if `show_rf_shim` is False).
+    fig4 : matplotlib.figure.Figure or None
+        Figure with the RF phase per transmit channel (only if `show_rf_shim` is True, else None).
+    ax4 : tuple of matplotlib.axes.Axes
+        One axes per transmit channel for fig4 (empty tuple if `show_rf_shim` is False).
     vlines : dict (axis -> Line2D) if show_guides enabled
     """
 
@@ -97,6 +112,7 @@ class SeqPlot:
         stacked: bool = False,
         show_guides: bool = False,
         rf_plot: Literal['auto', 'abs', 'real', 'imag'] = 'auto',
+        show_rf_shim: bool = False,
     ):
         # Handle optional dependencies
         if _MPLCURSORS_AVAILABLE is False:
@@ -165,6 +181,18 @@ class SeqPlot:
             self.fig2, self.ax2 = None, ()
         else:
             self.fig1, self.ax1, self.fig2, self.ax2 = handles
+
+        # Optional pTx figures (RF magnitude / phase per transmit channel)
+        self.fig3, self.ax3, self.fig4, self.ax4 = None, (), None, ()
+        if show_rf_shim:
+            self.fig3, self.ax3, self.fig4, self.ax4 = _seq_plot_rf_shim(
+                seq,
+                save=save,
+                time_range=time_range,
+                time_disp=time_disp,
+                rf_plot=rf_plot,
+                share_x_with=self.ax1[0],
+            )
 
         # If overlay was provided and its figures existed, those figures are being reused:
         # ensure the canvas is refreshed (but do not force show here; respect plot_now).
@@ -748,3 +776,150 @@ def _seq_plot(
         return fig1, (sp11, sp12, sp13, sp21, sp22, sp23)
     else:
         return fig1, (sp11, sp12, sp13), fig2, (sp21, sp22, sp23)
+
+
+def _seq_plot_rf_shim(seq, save, time_range, time_disp, rf_plot='auto', share_x_with=None):
+    """
+    Plot the RF waveform and the RF phase of each transmit channel of a parallel transmit (pTx) sequence.
+
+    The RF waveform of each block is scaled by the complex weight of the channel from the RF shim extension of the
+    block (`block.rf_shim.shim_vector`), i.e. the magnitude plot shows `|w_c|` times the RF waveform in Hz and the
+    phase plot shows the phase of `w_c` times the RF waveform, including the sign correction for real pulses and
+    the phase/frequency offsets, as in the RF/ADC phase plot of the sequence. RF pulses in blocks without an RF
+    shim extension are shown with unit weight on all channels.
+
+    Parameters
+    ----------
+    seq : Sequence
+        The sequence to plot.
+    save : bool
+        If True, save the figures as 'seq_ptx_rf_mag.jpg' and 'seq_ptx_rf_phase.jpg'.
+    time_range : iterable
+        Time range (x-axis limits) in seconds.
+    time_disp : str
+        Time display unit, one of 's', 'ms' or 'us'.
+    rf_plot : {'auto', 'abs', 'real', 'imag'}, default='auto'
+        How the RF waveform is plotted, as in the RF plot of the sequence. 'auto' plots the signed waveform for purely
+        real or purely imaginary pulses and the magnitude otherwise. The decision is based on the pulse itself and not
+        on the complex channel weights, so that all channels of a pulse are shown consistently.
+    share_x_with : matplotlib.axes.Axes, optional
+        Axes whose x-axis is shared with the new plots (e.g. the ADC axes of the main sequence plot).
+
+    Returns
+    -------
+    fig3, ax3, fig4, ax4
+        Figure and tuple of axes (one per transmit channel) for the magnitude and the phase. `(None, (), None, ())`
+        if the sequence contains no RF shim extension.
+
+    Raises
+    ------
+    ValueError
+        If the RF shim vectors of the sequence have different numbers of transmit channels.
+    """
+    # Number of transmit channels from the RF shim library of the sequence (magnitude and phase per channel)
+    num_channels = {len(data) // 2 for data in seq.rf_shim_library.data.values()}
+    if not num_channels:
+        print('show_rf_shim=True, but the sequence contains no RF shim extension. No pTx plots created.')
+        return None, (), None, ()
+    if len(num_channels) > 1:
+        raise ValueError(f'RF shim vectors with different numbers of transmit channels ({sorted(num_channels)})')
+    num_tx_ch = num_channels.pop()
+
+    t_factor = {'s': 1, 'ms': 1e3, 'us': 1e6}[time_disp]
+
+    fig3 = plt.figure()
+    fig4 = plt.figure()
+    fig3.suptitle('RF waveform per transmit channel')
+    fig4.suptitle('RF phase per transmit channel')
+
+    ax3: list = []
+    ax4: list = []
+    for i_ch in range(num_tx_ch):
+        ax3.append(fig3.add_subplot(num_tx_ch, 1, i_ch + 1, sharex=share_x_with if i_ch == 0 else ax3[0]))
+        ax4.append(fig4.add_subplot(num_tx_ch, 1, i_ch + 1, sharex=share_x_with if i_ch == 0 else ax4[0]))
+
+    t0 = 0
+    for block_counter in seq.block_events:
+        block_duration = seq.block_durations[block_counter]
+        block = seq.get_block(block_counter)
+        is_valid = time_range[0] <= t0 + block_duration and t0 <= time_range[1]
+
+        if is_valid and getattr(block, 'rf', None) is not None:
+            rf = block.rf
+            rf_shim = getattr(block, 'rf_shim', None)
+            if rf_shim is None:
+                shim_vector = np.ones(num_tx_ch, dtype=complex)
+            else:
+                shim_vector = np.asarray(rf_shim.shim_vector, dtype=complex).ravel()
+
+            time = np.asarray(rf.t)
+            signal = np.asarray(rf.signal)
+
+            # Zero-pad the edges for a clean rendering
+            if abs(signal[0]) != 0:
+                signal = np.concatenate(([0], signal))
+                time = np.concatenate(([time[0]], time))
+            if abs(signal[-1]) != 0:
+                signal = np.concatenate((signal, [0]))
+                time = np.concatenate((time, [time[-1]]))
+
+            signal_is_real = max(np.abs(np.imag(signal))) / (max(np.abs(np.real(signal))) + eps) < 1e-6
+            signal_is_imag = max(np.abs(np.real(signal))) / (max(np.abs(np.imag(signal))) + eps) < 1e-6
+            full_freq_offset = rf.freq_offset + rf.freq_ppm * 1e-6 * seq.system.B0 * seq.system.gamma
+            full_phase_offset = rf.phase_offset + rf.phase_ppm * 1e-6 * seq.system.B0 * seq.system.gamma
+
+            # RF waveform as in the RF plot of the sequence (signed for real/imaginary pulses, magnitude otherwise)
+            if rf_plot == 'real' or (rf_plot == 'auto' and signal_is_real):
+                waveform = np.real(signal)
+            elif rf_plot == 'imag' or (rf_plot == 'auto' and signal_is_imag):
+                waveform = np.imag(signal)
+            else:
+                waveform = np.abs(signal)
+
+            # RF phase as in the RF/ADC phase plot, i.e. including sign correction for real pulses and offsets
+            rf_phase_signal = (
+                signal
+                * (np.sign(np.real(signal)) if signal_is_real else 1)
+                * np.exp(1j * full_phase_offset)
+                * np.exp(1j * 2 * math.pi * time * full_freq_offset)
+            )
+            is_active = np.abs(signal) > 0
+            t_plot = t_factor * (t0 + time + rf.delay)
+
+            for i_ch in range(num_tx_ch):
+                mag = np.abs(shim_vector[i_ch]) * waveform
+                pha = np.where(is_active, np.angle(rf_phase_signal * np.exp(1j * np.angle(shim_vector[i_ch]))), 0.0)
+                ax3[i_ch].plot(t_plot, mag)
+                ax4[i_ch].plot(t_plot, pha)
+
+        t0 += block_duration
+
+    # Axis decoration
+    disp_range = t_factor * np.array([time_range[0], min(t0, time_range[1])])
+    for i_ch in range(num_tx_ch):
+        is_last = i_ch == num_tx_ch - 1
+        for ax in (ax3[i_ch], ax4[i_ch]):
+            ax.set_ylabel(f'CH{i_ch + 1}')
+            ax.set_xlim(disp_range)
+            ax.grid(True)
+            ax.tick_params(labelbottom=is_last)
+        ax4[i_ch].set_ylim(-math.pi, math.pi)
+    ax3[-1].set_xlabel(f't ({time_disp})')
+    ax4[-1].set_xlabel(f't ({time_disp})')
+
+    # Common y-limits for all channels, so that the channel weights can be compared
+    mag_min = min(ax.get_ylim()[0] for ax in ax3)
+    mag_max = max(ax.get_ylim()[1] for ax in ax3)
+    for ax in ax3:
+        ax.set_ylim(mag_min, mag_max)
+    rf_label = {'auto': 'RF auto: mag/real/imag (Hz)', 'abs': 'RF mag (Hz)', 'real': 'RF real (Hz)', 'imag': 'RF imag (Hz)'}
+    ax3[0].set_title(rf_label[rf_plot], fontsize='small', loc='right')
+    ax4[0].set_title('RF phase (rad)', fontsize='small', loc='right')
+
+    fig3.tight_layout()
+    fig4.tight_layout()
+    if save:
+        fig3.savefig('seq_ptx_rf_mag.jpg')
+        fig4.savefig('seq_ptx_rf_phase.jpg')
+
+    return fig3, tuple(ax3), fig4, tuple(ax4)
