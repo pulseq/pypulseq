@@ -68,7 +68,7 @@ def main(
 
     seq = pp.Sequence(system)
 
-    rf_spoiling_inc = 117
+    rf_spoiling_inc = 84
     rf_len = 100e-6
     ax = SimpleNamespace()  # Encoding axes
 

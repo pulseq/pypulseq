@@ -59,7 +59,7 @@ def main(
     fov_x, fov_y = (fov, fov) if isinstance(fov, (int, float)) else fov
     if n_y is None:
         n_y = n_x
-    rf_spoiling_inc = 117
+    rf_spoiling_inc = 84
 
     # Set system limits
     system = pp.Opts(
