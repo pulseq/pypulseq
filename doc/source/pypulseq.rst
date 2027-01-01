@@ -253,14 +253,6 @@ pypulseq.points\_to\_waveform module
    :undoc-members:
    :show-inheritance:
 
-pypulseq.rf\_spoiling module
-----------------------------
-
-.. automodule:: pypulseq.rf_spoiling
-   :members:
-   :undoc-members:
-   :show-inheritance:
-
 pypulseq.rotate module
 ----------------------
 

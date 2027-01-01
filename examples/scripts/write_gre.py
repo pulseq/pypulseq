@@ -109,13 +109,17 @@ def main(
     assert np.all(te_delay >= 0)
     assert np.all(tr_delay >= pp.calc_duration(gx_spoil, gz_spoil))
 
-    rf_spoiling = pp.RfSpoiling(rf_spoiling_inc)
+    rf_phase = 0
+    rf_inc = 0
 
     # Loop over phase encodes and define sequence blocks
     for i_phase in range(n_y):
-        rf_tr, adc_tr = rf_spoiling.apply(rf, adc)
+        rf.phase_offset = rf_phase / 180 * np.pi
+        adc.phase_offset = rf_phase / 180 * np.pi
+        rf_inc = divmod(rf_inc + rf_spoiling_inc, 360.0)[1]
+        rf_phase = divmod(rf_phase + rf_inc, 360.0)[1]
 
-        seq.add_block(rf_tr, gz)
+        seq.add_block(rf, gz)
         gy_pre = pp.make_trapezoid(
             channel='y',
             area=phase_areas[i_phase],
@@ -124,7 +128,7 @@ def main(
         )
         seq.add_block(gx_pre, gy_pre, gz_reph)
         seq.add_block(pp.make_delay(te_delay))
-        seq.add_block(gx, adc_tr)
+        seq.add_block(gx, adc)
         gy_pre.amplitude = -gy_pre.amplitude
         seq.add_block(pp.make_delay(tr_delay), gx_spoil, gy_pre, gz_spoil)
 
