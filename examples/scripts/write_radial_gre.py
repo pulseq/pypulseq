@@ -55,7 +55,7 @@ def main(
     """
     fov_x, fov_y = (fov, fov) if isinstance(fov, (int, float)) else fov
     spoke_angle_increment = np.pi / n_spokes
-    rf_spoiling_inc = 117
+    rf_spoiling_inc = 84
 
     # Set system limits
     system = pp.Opts(

@@ -52,7 +52,7 @@ def main(
         The GRE sequence object.
     """
     fov_x, fov_y = (fov, fov) if isinstance(fov, (int, float)) else fov
-    rf_spoiling_inc = 117
+    rf_spoiling_inc = 84
 
     # Set system limits
     system = pp.Opts(
